@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>My Wishlist</title>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="#dashboard-view" aria-label="My Wishlist dashboard">
+                <span class="brand-mark" aria-hidden="true">W</span>
+                <span>My Wishlist</span>
+            </a>
+
+            <nav class="view-navigation" aria-label="Main navigation">
+                <button class="view-tab is-active" type="button" data-view="dashboard" aria-pressed="true">
+                    Dashboard
+                </button>
+                <button class="view-tab" type="button" data-view="wishlist" aria-pressed="false">
+                    Wishlist
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <main class="app-shell">
+        <section class="page-view" id="dashboard-view" aria-labelledby="dashboard-title">
+            <div class="page-heading">
+                <p class="eyebrow">YOUR MONTHLY OVERVIEW</p>
+                <h1 id="dashboard-title">Plan your next purchase.</h1>
+                <p class="page-description">Keep your priorities clear and your spending in view.</p>
+            </div>
+
+            <section class="budget-overview" aria-labelledby="budget-title">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">BUDGET TRACKER</p>
+                        <h2 id="budget-title">This month</h2>
+                    </div>
+                    <span class="budget-period">Monthly budget</span>
+                </div>
+
+                <div class="budget-grid">
+                    <div class="budget-stat">
+                        <p>Monthly Budget</p>
+                        <h3 id="monthly-budget">₹10,000</h3>
+                    </div>
+                    <div class="budget-stat">
+                        <p>Total Spent</p>
+                        <h3 id="total-spent">₹0</h3>
+                    </div>
+                    <div class="budget-stat">
+                        <p>Remaining Budget</p>
+                        <h3 id="remaining-budget">₹10,000</h3>
+                    </div>
+                    <div class="budget-stat">
+                        <p>Total Wishlist Value</p>
+                        <h3 id="wishlist-value">₹0</h3>
+                    </div>
+                </div>
+            </section>
+
+            <section class="product-entry" aria-labelledby="form-title">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">SAVE SOMETHING FOR LATER</p>
+                        <h2 id="form-title">Add a product</h2>
+                    </div>
+                </div>
+
+                <form id="product-form" class="form-grid" novalidate>
+                    <div class="form-field">
+                        <label for="product-name">Product name</label>
+                        <input type="text" id="product-name" placeholder="For example, headphones">
+                    </div>
+
+                    <div class="form-field">
+                        <label for="product-link">Product URL</label>
+                        <input type="url" id="product-link" placeholder="https://example.com/product">
+                    </div>
+
+                    <div class="form-field">
+                        <label for="product-category">Category</label>
+                        <select id="product-category">
+                            <option value="electronics">Electronics</option>
+                            <option value="home-appliances">Home Appliances</option>
+                            <option value="home-living">Home &amp; Living</option>
+                            <option value="fashion">Fashion</option>
+                            <option value="books">Books</option>
+                            <option value="beauty">Beauty &amp; Personal Care</option>
+                            <option value="sports">Sports &amp; Outdoors</option>
+                            <option value="other" selected>Other</option>
+                        </select>
+                    </div>
+
+                    <div class="form-field">
+                        <label for="product-price">Price</label>
+                        <input type="number" id="product-price" placeholder="0.00" min="0" step="0.01">
+                    </div>
+
+                    <div class="form-field">
+                        <label for="product-priority">Priority</label>
+                        <select id="product-priority">
+                            <option value="high">High</option>
+                            <option value="medium" selected>Medium</option>
+                            <option value="low">Low</option>
+                        </select>
+                    </div>
+
+                    <p id="form-message" class="form-message" role="alert"></p>
+                    <button class="primary-button" type="submit">Add to Wishlist <span aria-hidden="true">+</span></button>
+                </form>
+            </section>
+        </section>
+
+        <section class="page-view" id="wishlist-view" aria-labelledby="wishlist-title" hidden>
+            <div class="page-heading">
+                <p class="eyebrow">YOUR SAVED PICKS</p>
+                <h1 id="wishlist-title">Wishlist</h1>
+                <p class="page-description">Products you are considering, gathered in one place.</p>
+            </div>
+
+            <div id="wishlist-items" class="wishlist-items">
+                <p class="empty-state">Your wishlist is empty. Add a product from the dashboard to get started.</p>
+            </div>
+        </section>
+    </main>
+
+    <script src="script.js"></script>
+
+</body>
+</html>
