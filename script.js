@@ -46,6 +46,9 @@ const viewTabs = document.querySelectorAll(".view-tab");
 const pageViews = document.querySelectorAll(".page-view");
 
 const brandLink = document.querySelector(".brand");
+const themeToggle = document.querySelector("#theme-toggle");
+const themeToggleIcon = themeToggle.querySelector(".theme-toggle-icon");
+const themeToggleLabel = themeToggle.querySelector(".theme-toggle-label");
 
 const chartArea = document.querySelector("#chart-area");
 const chartCategory = document.querySelector("#chart-category");
@@ -61,9 +64,11 @@ const chartSvgNamespace = "http://www.w3.org/2000/svg";
 // ------------------------------------------
 
 const storageKey = "my-wishlist-state-v1";
+const themeStorageKey = "my-wishlist-theme-v1";
 
 let products = [];
 let monthlyBudget = 10000;
+let activeTheme = "dark";
 
 
 // ------------------------------------------
@@ -143,6 +148,48 @@ function showAppMessage(message) {
 
 function showFormMessage(message) {
     formMessage.textContent = message;
+}
+
+
+function applyTheme(theme, persist) {
+
+    activeTheme = theme;
+    document.documentElement.dataset.theme = theme;
+
+    const nextTheme = theme === "dark" ? "light" : "dark";
+    const nextThemeLabel = nextTheme === "light" ? "Light mode" : "Dark mode";
+    themeToggleIcon.textContent = theme === "dark" ? "☀" : "☾";
+    themeToggleLabel.textContent = nextThemeLabel;
+    themeToggle.setAttribute("aria-label", `Switch to ${nextTheme} mode`);
+    themeToggle.setAttribute("aria-pressed", String(theme === "light"));
+    themeToggle.title = `Switch to ${nextTheme} mode`;
+
+    if (!persist) {
+        return;
+    }
+
+    try {
+        localStorage.setItem(themeStorageKey, theme);
+    } catch (error) {
+        console.error("Unable to save theme preference:", error);
+        showAppMessage("Your theme preference could not be saved in browser storage.");
+    }
+}
+
+
+function loadTheme() {
+
+    try {
+        const savedTheme = localStorage.getItem(themeStorageKey);
+        applyTheme(
+            savedTheme === "light" ? "light" : "dark",
+            false
+        );
+    } catch (error) {
+        console.error("Unable to load theme preference:", error);
+        applyTheme("dark", false);
+        showAppMessage("Your theme preference could not be loaded from browser storage.");
+    }
 }
 
 
@@ -1884,6 +1931,10 @@ productNameInput.addEventListener(
 // 21. NAVIGATION TABS
 // ------------------------------------------
 
+themeToggle.addEventListener("click", function () {
+    applyTheme(activeTheme === "dark" ? "light" : "dark", true);
+});
+
 for (const tab of viewTabs) {
 
     tab.addEventListener(
@@ -2281,6 +2332,7 @@ loadSampleButton.addEventListener(
     loadSampleData
 );
 
+loadTheme();
 readSavedState();
 
 render();

@@ -17,14 +17,21 @@
                 <span>My Wishlist</span>
             </a>
 
-            <nav class="view-navigation" aria-label="Main navigation">
-                <button class="view-tab is-active" type="button" data-view="dashboard" aria-pressed="true">
-                    Dashboard
+            <div class="topbar-actions">
+                <nav class="view-navigation" aria-label="Main navigation">
+                    <button class="view-tab is-active" type="button" data-view="dashboard" aria-pressed="true">
+                        Dashboard
+                    </button>
+                    <button class="view-tab" type="button" data-view="wishlist" aria-pressed="false">
+                        Wishlist
+                    </button>
+                </nav>
+
+                <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to light mode" aria-pressed="false">
+                    <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+                    <span class="theme-toggle-label">Light mode</span>
                 </button>
-                <button class="view-tab" type="button" data-view="wishlist" aria-pressed="false">
-                    Wishlist
-                </button>
-            </nav>
+            </div>
         </div>
     </header>
 
