@@ -25,7 +25,7 @@ A simple wishlist and budget tracker where I can keep track of things I want to 
 Clone the repo and open `index.html` in your browser.
 
 ```bash
-git clone <your-repository-url>
+git clone https://github.com/tanmaysanodiya4-boop/personalweb.git
 cd my-wishlist
 ```
 
