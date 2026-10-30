@@ -1604,12 +1604,12 @@ function renderChart() {
     gradient.append(
         createSvgElement("stop", {
             offset: "0%",
-            "stop-color": "#F00FFF",
+            "stop-color": "#FF2D95",
             "stop-opacity": "0.32"
         }),
         createSvgElement("stop", {
             offset: "100%",
-            "stop-color": "#F00FFF",
+            "stop-color": "#FF2D95",
             "stop-opacity": "0"
         })
     );

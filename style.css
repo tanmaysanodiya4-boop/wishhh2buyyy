@@ -1,18 +1,20 @@
 :root {
 	color-scheme: dark;
-	--page: #0d0714;
-	--surface: #171021;
-	--surface-raised: #1e1529;
-	--topbar: rgba(13, 7, 20, 0.85);
-	--line: #2e2140;
-	--text: #f3ecfa;
-	--muted: #a597b5;
-	--accent: #F00FFF;
-	--accent-hover: #ff4dff;
-	--accent-text: #f58bff;
-	--accent-soft: rgba(240, 15, 255, 0.12);
-	--accent-glow: rgba(240, 15, 255, 0.35);
-	--accent-ink: #12041a;
+	--page: #0A0A0A;
+	--surface: #141414;
+	--surface-raised: #1d1d1d;
+	--topbar: rgba(10, 10, 10, 0.88);
+	--line: #303030;
+	--text: #f5f5f5;
+	--muted: #a3a3a3;
+	--accent: #007BA7;
+	--accent-hover: #0095c7;
+	--accent-text: #FF2D95;
+	--accent-soft: rgba(255, 45, 149, 0.12);
+	--accent-glow: rgba(0, 123, 167, 0.35);
+	--highlight: #FF2D95;
+	--highlight-glow: rgba(255, 45, 149, 0.3);
+	--accent-ink: #ffffff;
 	--warning: #ffb166;
 	--shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.35);
 	--shadow-hover: 0 14px 32px rgba(0, 0, 0, 0.5);
@@ -21,22 +23,24 @@
 
 :root[data-theme="light"] {
 	color-scheme: light;
-	--page: #fbf8fc;
+	--page: #f5f9fb;
 	--surface: #ffffff;
-	--surface-raised: #f5eef8;
-	--topbar: rgba(255, 255, 255, 0.88);
-	--line: #e5d9eb;
-	--text: #261b2d;
-	--muted: #74677b;
-	--accent: #c600d1;
-	--accent-hover: #a000ad;
-	--accent-text: #91009b;
-	--accent-soft: rgba(198, 0, 209, 0.09);
-	--accent-glow: rgba(198, 0, 209, 0.2);
+	--surface-raised: #edf5f8;
+	--topbar: rgba(255, 255, 255, 0.9);
+	--line: #d5e3e9;
+	--text: #17252b;
+	--muted: #647780;
+	--accent: #007BA7;
+	--accent-hover: #00658a;
+	--accent-text: #007BA7;
+	--accent-soft: rgba(0, 123, 167, 0.09);
+	--accent-glow: rgba(0, 123, 167, 0.2);
+	--highlight: #FF2D95;
+	--highlight-glow: rgba(255, 45, 149, 0.2);
 	--accent-ink: #ffffff;
 	--warning: #a65300;
-	--shadow-soft: 0 8px 24px rgba(45, 20, 64, 0.08);
-	--shadow-hover: 0 14px 32px rgba(45, 20, 64, 0.14);
+	--shadow-soft: 0 8px 24px rgba(20, 55, 70, 0.08);
+	--shadow-hover: 0 14px 32px rgba(20, 55, 70, 0.14);
 }
 
 @keyframes fade-up {
@@ -51,8 +55,8 @@
 }
 
 @keyframes glow-pulse {
-	0%, 100% { box-shadow: 0 0 0 0 rgba(240, 15, 255, 0); }
-	50% { box-shadow: 0 0 22px 2px rgba(240, 15, 255, 0.35); }
+	0%, 100% { box-shadow: 0 0 0 0 var(--accent-glow); }
+	50% { box-shadow: 0 0 22px 2px var(--accent-glow); }
 }
 
 * {
@@ -66,8 +70,8 @@ body {
 	color: var(--text);
 	background-color: var(--page);
 	background-image:
-		radial-gradient(ellipse at 50% -10%, rgba(240, 15, 255, 0.18), transparent 55%),
-		radial-gradient(ellipse at 100% 100%, rgba(120, 40, 255, 0.12), transparent 50%),
+		radial-gradient(ellipse at 15% -10%, rgba(0, 123, 167, 0.18), transparent 55%),
+		radial-gradient(ellipse at 100% 100%, rgba(255, 45, 149, 0.1), transparent 50%),
 		linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px);
 	background-size: 100% 100%, 100% 100%, 100% 48px;
 	background-attachment: fixed, fixed, scroll;
@@ -78,9 +82,9 @@ body {
 
 :root[data-theme="light"] body {
 	background-image:
-		radial-gradient(ellipse at 50% -10%, rgba(198, 0, 209, 0.09), transparent 55%),
-		radial-gradient(ellipse at 100% 100%, rgba(120, 40, 255, 0.06), transparent 50%),
-		linear-gradient(rgba(45, 20, 64, 0.035) 1px, transparent 1px);
+		radial-gradient(ellipse at 15% -10%, rgba(0, 123, 167, 0.09), transparent 55%),
+		radial-gradient(ellipse at 100% 100%, rgba(255, 45, 149, 0.06), transparent 50%),
+		linear-gradient(rgba(20, 55, 70, 0.035) 1px, transparent 1px);
 }
 
 button,
@@ -106,7 +110,7 @@ input[type="number"]::-webkit-outer-spin-button {
 	top: 0;
 	border-bottom: 1px solid var(--line);
 	background: var(--topbar);
-	box-shadow: 0 4px 18px rgba(45, 20, 64, 0.04);
+	box-shadow: 0 4px 18px rgba(20, 55, 70, 0.04);
 	backdrop-filter: blur(14px);
 }
 
@@ -300,13 +304,13 @@ h2 {
 #budget-progress::-webkit-progress-value {
 	border-radius: 99px;
 	background: var(--accent);
-	background: linear-gradient(90deg, #F00FFF, #8a3dff);
+	background: linear-gradient(90deg, var(--accent), var(--highlight));
 	box-shadow: 0 0 12px var(--accent-glow);
 	transition: width 600ms ease;
 }
 
 #budget-progress::-moz-progress-bar {
-	background: linear-gradient(90deg, #F00FFF, #8a3dff);
+	background: linear-gradient(90deg, var(--accent), var(--highlight));
 	border-radius: 99px;
 }
 
@@ -363,7 +367,7 @@ h2 {
 }
 
 .insight-panel:hover {
-	border-color: #d3c0e1;
+	border-color: var(--highlight);
 	box-shadow: var(--shadow-hover);
 	transform: translateY(-3px);
 }
@@ -491,18 +495,18 @@ h2 {
 
 .chart-line {
 	fill: none;
-	stroke: #F00FFF;
+	stroke: var(--highlight);
 	stroke-linecap: round;
 	stroke-linejoin: round;
 	stroke-width: 3;
-	filter: drop-shadow(0 0 7px rgba(240, 15, 255, 0.55));
+	filter: drop-shadow(0 0 7px var(--highlight-glow));
 	stroke-dasharray: 1;
 	stroke-dashoffset: 0;
 	animation: draw-chart 900ms ease-out both;
 }
 
 .chart-crosshair {
-	stroke: rgba(245, 139, 255, 0.55);
+	stroke: rgba(255, 45, 149, 0.55);
 	stroke-dasharray: 4 5;
 	stroke-width: 1;
 	pointer-events: none;
@@ -510,9 +514,9 @@ h2 {
 
 .chart-point {
 	fill: #fff;
-	stroke: #F00FFF;
+	stroke: var(--highlight);
 	stroke-width: 3;
-	filter: drop-shadow(0 0 6px rgba(240, 15, 255, 0.8));
+	filter: drop-shadow(0 0 6px var(--highlight-glow));
 	pointer-events: none;
 }
 
@@ -522,13 +526,13 @@ h2 {
 	top: 8px;
 	left: 12px;
 	padding: 7px 10px;
-	border: 1px solid rgba(240, 15, 255, 0.35);
+	border: 1px solid var(--highlight-glow);
 	border-radius: 7px;
-	background: rgba(13, 7, 20, 0.94);
+	background: rgba(10, 10, 10, 0.94);
 	color: var(--text);
 	font-size: 11px;
 	font-weight: 700;
-	box-shadow: 0 5px 18px rgba(0, 0, 0, 0.35), 0 0 16px rgba(240, 15, 255, 0.12);
+	box-shadow: 0 5px 18px rgba(0, 0, 0, 0.35), 0 0 16px var(--highlight-glow);
 	pointer-events: none;
 	white-space: nowrap;
 	transform: translateX(-50%);
@@ -667,7 +671,7 @@ h2 {
 }
 
 .budget-stat:first-child {
-	background: linear-gradient(135deg, rgba(240, 15, 255, 0.16), rgba(240, 15, 255, 0.04));
+	background: linear-gradient(135deg, rgba(0, 123, 167, 0.18), rgba(255, 45, 149, 0.06));
 }
 
 .budget-stat p {
@@ -716,14 +720,14 @@ h2 {
 	outline: none;
 	background: var(--surface);
 	color: var(--text);
-	box-shadow: 0 2px 8px rgba(45, 20, 64, 0.04);
+	box-shadow: 0 2px 8px rgba(20, 55, 70, 0.04);
 	transition: border-color var(--ease), box-shadow var(--ease), background-color var(--ease);
 }
 
 .form-field input:hover,
 .form-field select:hover,
 .form-field textarea:hover {
-	border-color: #c9b3d9;
+	border-color: var(--accent);
 	background-color: var(--surface-raised);
 }
 
@@ -734,7 +738,7 @@ h2 {
 }
 
 .form-field input::placeholder {
-	color: #988da2;
+	color: var(--muted);
 }
 
 .form-field input:focus,
@@ -825,7 +829,7 @@ h2 {
 
 .remove-button:hover {
 	border-color: var(--warning);
-	background: #fff8f0;
+	background: rgba(255, 177, 102, 0.1);
 	box-shadow: 0 4px 10px rgba(146, 84, 29, 0.12);
 	transform: translateY(-1px);
 }
@@ -876,15 +880,15 @@ h2 {
 }
 
 .wishlist-card:hover {
-	border-color: #cdb8dc;
+	border-color: var(--highlight);
 	box-shadow: var(--shadow-hover);
 	transform: translateY(-3px);
 }
 
 .wishlist-card:hover,
 .insight-panel:hover {
-	border-color: rgba(240, 15, 255, 0.5);
-	box-shadow: var(--shadow-hover), 0 0 28px rgba(240, 15, 255, 0.15);
+	border-color: var(--highlight);
+	box-shadow: var(--shadow-hover), 0 0 28px var(--highlight-glow);
 }
 
 .wishlist-card {
@@ -961,13 +965,13 @@ h2 {
 }
 
 .priority-low {
-	background: #f2f0f4;
+	background: var(--surface-raised);
 	color: var(--muted);
 }
 
 .priority-high {
-	background: #f9eee4;
-	color: var(--warning);
+	background: var(--accent-soft);
+	color: var(--accent-text);
 }
 
 .wishlist-category {
@@ -984,9 +988,9 @@ h2 {
 }
 
 .wishlist-category:hover {
-	border-color: #c9b3d9;
+	border-color: var(--accent);
 	background: var(--surface);
-	box-shadow: 0 3px 9px rgba(45, 20, 64, 0.07);
+	box-shadow: 0 3px 9px rgba(20, 55, 70, 0.07);
 }
 
 .wishlist-category:focus-visible {
