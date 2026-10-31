@@ -70,6 +70,10 @@ let products = [];
 let monthlyBudget = 10000;
 let activeTheme = "dark";
 
+// Tracks which product IDs have already been rendered at least once.
+// Cards only get the fade-up animation the very first time they appear.
+const renderedCardIds = new Set();
+
 
 // ------------------------------------------
 // 3. CATEGORIES
@@ -198,6 +202,11 @@ function loadTheme() {
 // ------------------------------------------
 
 function formatRupees(amount) {
+    if (amount < 0) {
+        return `-₹${Math.abs(amount).toLocaleString("en-IN", {
+            maximumFractionDigits: 2
+        })}`;
+    }
     return `₹${amount.toLocaleString("en-IN", {
         maximumFractionDigits: 2
     })}`;
@@ -344,7 +353,9 @@ function suggestCategory(productName) {
     for (const group of keywordGroups) {
 
         const found = group.keywords.some(function (keyword) {
-            return name.includes(keyword);
+            // Use word boundaries so "MacBook" does not match "book"
+            const pattern = new RegExp("\\b" + keyword.replace(/[-]/g, "\\-") + "\\b", "i");
+            return pattern.test(name);
         });
 
         if (found) {
@@ -1113,12 +1124,15 @@ function renderWishlist() {
         // CARD
         // ----------------------------------
 
+        const isNewCard = !renderedCardIds.has(product.id);
+        renderedCardIds.add(product.id);
+
         card.className =
             `wishlist-card${
                 product.purchased
                     ? " is-purchased"
                     : ""
-            }`;
+            }${isNewCard ? " is-new" : ""}`;
 
 
         details.className =
@@ -1552,19 +1566,28 @@ function renderChart() {
         return;
     }
 
-    const width = 900;
-    const height = 300;
-    const plotLeft = 18;
-    const plotRight = 810;
+    // Use the real rendered pixel size of the chart container so that
+    // pointer events and tooltip positions are always 1-to-1 with SVG coords.
+    const containerRect = chartArea.getBoundingClientRect();
+    const width = Math.max(containerRect.width || 600, 300);
+    const height = Math.max(containerRect.height || 280, 200);
+    const plotLeft = Math.round(width * 0.02);
+    const plotRight = Math.round(width * 0.90);
     const plotTop = 20;
-    const plotBottom = 248;
+    const plotBottom = height - 52;
     const plotWidth = plotRight - plotLeft;
     const plotHeight = plotBottom - plotTop;
     const maximumValue = Math.max(...monthly.map(function (item) { return item.total; }), 1);
     const rawStep = maximumValue / 4;
-    const stepMagnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
-    const normalizedStep = rawStep / stepMagnitude;
-    const niceStep = (normalizedStep <= 1 ? 1 : normalizedStep <= 2 ? 2 : normalizedStep <= 3 ? 3 : normalizedStep <= 5 ? 5 : 10) * stepMagnitude;
+    // Clamp to at least 1 so axis labels are always whole rupee amounts,
+    // even when all values are very small (e.g. every purchase was ₹1–₹3).
+    const rawStepSafe = Math.max(rawStep, 1);
+    const stepMagnitude = Math.pow(10, Math.floor(Math.log10(rawStepSafe)));
+    const normalizedStep = rawStepSafe / stepMagnitude;
+    const niceStep = Math.max(
+        1,
+        (normalizedStep <= 1 ? 1 : normalizedStep <= 2 ? 2 : normalizedStep <= 3 ? 3 : normalizedStep <= 5 ? 5 : 10) * stepMagnitude
+    );
     const axisMaximum = niceStep * 4;
     const xForIndex = function (index) {
         return monthly.length === 1
@@ -1628,7 +1651,7 @@ function renderChart() {
         });
         const label = createSvgElement("text", {
             class: "chart-axis-label",
-            x: width - 10,
+            x: width - 4,
             y: y + 4,
             "text-anchor": "end"
         });
@@ -1671,7 +1694,7 @@ function renderChart() {
         const label = createSvgElement("text", {
             class: "chart-month-label",
             x: xForIndex(index),
-            y: height - 10,
+            y: plotBottom + 18,
             "text-anchor": "middle"
         });
         label.textContent = monthly[index].date.toLocaleDateString("en-IN", {
@@ -1908,6 +1931,14 @@ for (const category of categories) {
 // 20. AUTOMATIC CATEGORY SUGGESTION
 // ------------------------------------------
 
+// Track whether the user has manually changed the category field.
+// Reset when the add-product form is submitted successfully.
+let categoryTouched = false;
+
+productCategoryInput.addEventListener("change", function () {
+    categoryTouched = true;
+});
+
 productNameInput.addEventListener(
     "input",
     function () {
@@ -1917,6 +1948,12 @@ productNameInput.addEventListener(
 
 
         if (name === "") {
+            return;
+        }
+
+
+        // Only auto-suggest while the user has not manually chosen a category.
+        if (categoryTouched) {
             return;
         }
 
@@ -2284,6 +2321,7 @@ productForm.addEventListener(
         // ------------------------------
 
         productForm.reset();
+        categoryTouched = false;
 
         showFormMessage("");
 

@@ -528,7 +528,7 @@ h2 {
 	padding: 7px 10px;
 	border: 1px solid var(--highlight-glow);
 	border-radius: 7px;
-	background: rgba(10, 10, 10, 0.94);
+	background: var(--surface);
 	color: var(--text);
 	font-size: 11px;
 	font-weight: 700;
@@ -891,18 +891,9 @@ h2 {
 	box-shadow: var(--shadow-hover), 0 0 28px var(--highlight-glow);
 }
 
-.wishlist-card {
+/* Fade-up plays only when a card is genuinely new (.is-new added by JS) */
+.wishlist-card.is-new {
 	animation: fade-up 400ms ease both;
-}
-
-.wishlist-card:nth-child(1) { animation-delay: 0ms; }
-.wishlist-card:nth-child(2) { animation-delay: 60ms; }
-.wishlist-card:nth-child(3) { animation-delay: 120ms; }
-.wishlist-card:nth-child(4) { animation-delay: 180ms; }
-.wishlist-card:nth-child(5) { animation-delay: 240ms; }
-
-.wishlist-card:hover {
-	animation-name: none;
 }
 
 .page-heading,
