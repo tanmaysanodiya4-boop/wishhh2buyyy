@@ -77,6 +77,20 @@ const chartRangeButtons = document.querySelectorAll(".chart-range");
 let activeChartRange = "6";
 const chartSvgNamespace = "http://www.w3.org/2000/svg";
 
+// Calculator elements
+const calcToggle       = document.querySelector("#calc-toggle");
+const calcPanel        = document.querySelector("#calc-panel");
+const calcHeader       = document.querySelector("#calc-header");
+const calcMinimize     = document.querySelector("#calc-minimize");
+const calcClose        = document.querySelector("#calc-close");
+const calcExpression   = document.querySelector("#calc-expression");
+const calcDisplay      = document.querySelector("#calc-display");
+const calcBudgetLine   = document.querySelector("#calc-budget-line");
+const calcUseBudget    = document.querySelector("#calc-use-budget");
+const calcHistoryList  = document.querySelector("#calc-history-list");
+const calcClearHistory = document.querySelector("#calc-clear-history");
+const calcOpButtons    = calcPanel ? calcPanel.querySelectorAll("[data-calc-op]") : [];
+
 
 // ------------------------------------------
 // 2. APPLICATION DATA
@@ -159,6 +173,7 @@ function showAppMessage(message) {
     clearTimeout(messageTimer);
 
     if (message !== "") {
+        updateAppMessagePlacement();
         messageTimer = setTimeout(
             function () {
                 appMessage.classList.remove("is-visible");
@@ -663,6 +678,12 @@ function getWishlistValue() {
 // 13. RENDER DASHBOARD
 // ------------------------------------------
 
+function getRemainingBudget() {
+
+    return monthlyBudget - getCurrentMonthSpent();
+}
+
+
 function renderDashboard() {
 
     const spent =
@@ -674,7 +695,7 @@ function renderDashboard() {
 
 
     const remaining =
-        monthlyBudget - spent;
+        getRemainingBudget();
 
 
     const progress =
@@ -761,6 +782,13 @@ function renderDashboard() {
     // --------------------------
 
     renderPriorityPreview();
+
+
+    // --------------------------
+    // Calculator budget comparison line
+    // --------------------------
+
+    updateCalcBudgetLine();
 }
 
 
@@ -1229,7 +1257,7 @@ function renderWishlist() {
     // --------------------------------------
 
     // Calculate remaining budget once for the whole render pass
-    const remainingBudget = monthlyBudget - getCurrentMonthSpent();
+    const remainingBudget = getRemainingBudget();
 
     for (const product of visibleProducts) {
 
@@ -1258,7 +1286,7 @@ function renderWishlist() {
 
 
         const price =
-            document.createElement("p");
+            document.createElement("button");
 
 
         const priority =
@@ -1408,14 +1436,24 @@ function renderWishlist() {
         // PRICE
         // ----------------------------------
 
+        price.type = "button";
         price.className =
             "wishlist-card-price";
+        price.title = "Add to calculator";
+        price.setAttribute(
+            "aria-label",
+            `Add ${formatRupees(product.price)} for ${product.name} to calculator`
+        );
 
 
         price.textContent =
             formatRupees(
                 product.price
             );
+
+        price.addEventListener("click", function () {
+            sendPriceToCalculator(product.price);
+        });
 
 
         // ----------------------------------
@@ -2758,6 +2796,7 @@ function removeProductWithUndo(productId, productName) {
     appMessage.classList.add("is-visible");
     // pointer-events: none is on .app-message by default; override while visible
     appMessage.style.pointerEvents = "auto";
+    updateAppMessagePlacement();
 
     undoTimer = setTimeout(function () {
         appMessage.classList.remove("is-visible");
@@ -2936,7 +2975,815 @@ if (removeSampleButton) {
     removeSampleButton.addEventListener("click", removeSampleData);
 }
 
+
+// ------------------------------------------
+// 27b. BUILT-IN CALCULATOR
+// ------------------------------------------
+
+const calcStorageKey = "my-wishlist-calc-v1";
+const calcPhoneMedia = window.matchMedia("(max-width: 760px)");
+const calcReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+const calcState = {
+    open: false,
+    minimized: false,
+    x: null,
+    y: null,
+    currentInput: "0",
+    previousValue: null,
+    operator: null,
+    waitingForSecond: false,
+    justEvaluated: false,
+    hasActiveEntry: false,
+    error: false,
+    currentIsMoney: false,
+    previousIsMoney: false,
+    history: []
+};
+
+let calcCloseTimer = null;
+
+function isCalcPhoneViewport() {
+    return calcPhoneMedia.matches;
+}
+
+function saveCalcState() {
+    try {
+        const data = {
+            open: calcState.open,
+            minimized: calcState.minimized,
+            x: calcState.x,
+            y: calcState.y
+        };
+        localStorage.setItem(calcStorageKey, JSON.stringify(data));
+    } catch (error) {
+        console.error("Unable to save calculator state:", error);
+    }
+}
+
+function readCalcState() {
+    try {
+        const raw = localStorage.getItem(calcStorageKey);
+        if (!raw) {
+            return;
+        }
+        const saved = JSON.parse(raw);
+        if (!saved || typeof saved !== "object") {
+            return;
+        }
+        calcState.open = saved.open === true;
+        calcState.minimized = saved.minimized === true;
+        calcState.x = Number.isFinite(saved.x) ? saved.x : null;
+        calcState.y = Number.isFinite(saved.y) ? saved.y : null;
+    } catch (error) {
+        console.error("Unable to read calculator state:", error);
+    }
+}
+
+function roundCalcNumber(value) {
+    if (!Number.isFinite(value)) {
+        return 0;
+    }
+    const rounded = Math.round((value + Math.sign(value) * Number.EPSILON) * 100) / 100;
+    return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function getOperatorSymbol(op) {
+    if (op === "*") { return "×"; }
+    if (op === "/") { return "÷"; }
+    if (op === "-") { return "−"; }
+    return "+";
+}
+
+function formatCalcValue(num, isMoney) {
+    const clean = roundCalcNumber(num);
+    return isMoney ? formatRupees(clean) : String(clean);
+}
+
+function calculateBinary(left, right, operator) {
+    if (operator === "+") { return roundCalcNumber(left + right); }
+    if (operator === "-") { return roundCalcNumber(left - right); }
+    if (operator === "*") { return roundCalcNumber(left * right); }
+    if (operator === "/") {
+        if (right === 0) {
+            return null;
+        }
+        return roundCalcNumber(left / right);
+    }
+    return roundCalcNumber(right);
+}
+
+function updateCalcBudgetLine() {
+    if (!calcBudgetLine) {
+        return;
+    }
+    calcBudgetLine.textContent = `Remaining budget: ${formatRupees(getRemainingBudget())}`;
+}
+
+function renderCalcHistory() {
+    if (!calcHistoryList) {
+        return;
+    }
+    calcHistoryList.textContent = "";
+
+    if (calcState.history.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "calc-history-empty";
+        empty.textContent = "No calculations yet.";
+        calcHistoryList.append(empty);
+        return;
+    }
+
+    for (const entry of calcState.history) {
+        const item = document.createElement("li");
+        item.className = "calc-history-item";
+
+        const expr = document.createElement("span");
+        expr.textContent = entry.expr;
+
+        const res = document.createElement("strong");
+        res.textContent = entry.result;
+
+        item.append(expr, res);
+        calcHistoryList.append(item);
+    }
+}
+
+function recordCalcHistory(exprText, resultText) {
+    calcState.history.unshift({
+        expr: exprText,
+        result: resultText
+    });
+    if (calcState.history.length > 5) {
+        calcState.history.length = 5;
+    }
+    renderCalcHistory();
+}
+
+function clearCalcHistory() {
+    calcState.history = [];
+    renderCalcHistory();
+}
+
+function renderCalcDisplay() {
+    if (!calcDisplay || !calcExpression) {
+        return;
+    }
+
+    if (calcState.error) {
+        calcDisplay.textContent = "Can't divide by 0";
+        calcDisplay.classList.add("is-error");
+        calcExpression.textContent = "";
+    } else {
+        calcDisplay.classList.remove("is-error");
+
+        if (calcState.currentIsMoney) {
+            calcDisplay.textContent = formatCalcValue(Number(calcState.currentInput), true);
+        } else {
+            calcDisplay.textContent = calcState.currentInput;
+        }
+
+        if (calcState.operator && calcState.previousValue !== null) {
+            calcExpression.textContent =
+                `${formatCalcValue(calcState.previousValue, calcState.previousIsMoney)} ${getOperatorSymbol(calcState.operator)}`;
+        } else {
+            calcExpression.textContent = "";
+        }
+    }
+
+    for (const btn of calcOpButtons) {
+        const isActiveOp = !calcState.error && calcState.operator === btn.dataset.calcOp;
+        btn.classList.toggle("is-active", isActiveOp);
+    }
+}
+
+function handleCalcClear() {
+    calcState.currentInput = "0";
+    calcState.previousValue = null;
+    calcState.operator = null;
+    calcState.waitingForSecond = false;
+    calcState.justEvaluated = false;
+    calcState.hasActiveEntry = false;
+    calcState.error = false;
+    calcState.currentIsMoney = false;
+    calcState.previousIsMoney = false;
+    renderCalcDisplay();
+}
+
+function handleCalcBackspace() {
+    if (calcState.error || calcState.justEvaluated) {
+        handleCalcClear();
+        return;
+    }
+    if (calcState.waitingForSecond) {
+        return;
+    }
+    if (calcState.currentIsMoney) {
+        // Convert formatted money back to plain editable digits when editing via backspace
+        calcState.currentIsMoney = false;
+    }
+    if (calcState.currentInput.length <= 1 || (calcState.currentInput.length === 2 && calcState.currentInput.startsWith("-"))) {
+        calcState.currentInput = "0";
+    } else {
+        calcState.currentInput = calcState.currentInput.slice(0, -1);
+    }
+    renderCalcDisplay();
+}
+
+function handleCalcDigit(digit) {
+    if (calcState.error) {
+        handleCalcClear();
+    }
+
+    if (calcState.justEvaluated) {
+        calcState.previousValue = null;
+        calcState.operator = null;
+        calcState.previousIsMoney = false;
+        calcState.justEvaluated = false;
+        calcState.currentIsMoney = false;
+        calcState.currentInput = digit;
+    } else if (calcState.waitingForSecond) {
+        calcState.currentInput = digit;
+        calcState.waitingForSecond = false;
+        calcState.currentIsMoney = false;
+    } else {
+        if (calcState.currentIsMoney) {
+            calcState.currentIsMoney = false;
+            calcState.currentInput = digit;
+        } else if (calcState.currentInput === "0") {
+            calcState.currentInput = digit;
+        } else if (calcState.currentInput.length < 16) {
+            calcState.currentInput += digit;
+        }
+    }
+
+    calcState.hasActiveEntry = true;
+    renderCalcDisplay();
+}
+
+function handleCalcDecimal() {
+    if (calcState.error) {
+        handleCalcClear();
+    }
+
+    if (calcState.justEvaluated) {
+        calcState.previousValue = null;
+        calcState.operator = null;
+        calcState.previousIsMoney = false;
+        calcState.justEvaluated = false;
+        calcState.currentIsMoney = false;
+        calcState.currentInput = "0.";
+        calcState.hasActiveEntry = true;
+        renderCalcDisplay();
+        return;
+    }
+
+    if (calcState.waitingForSecond) {
+        calcState.currentInput = "0.";
+        calcState.waitingForSecond = false;
+        calcState.currentIsMoney = false;
+        calcState.hasActiveEntry = true;
+        renderCalcDisplay();
+        return;
+    }
+
+    if (calcState.currentIsMoney) {
+        calcState.currentIsMoney = false;
+    }
+
+    if (!calcState.currentInput.includes(".")) {
+        calcState.currentInput += ".";
+        calcState.hasActiveEntry = true;
+    }
+    renderCalcDisplay();
+}
+
+function handleCalcOperator(nextOp) {
+    if (calcState.error) {
+        handleCalcClear();
+    }
+
+    const inputValue = Number(calcState.currentInput);
+
+    if (calcState.operator && calcState.waitingForSecond) {
+        calcState.operator = nextOp;
+        renderCalcDisplay();
+        return;
+    }
+
+    if (calcState.previousValue === null || calcState.justEvaluated) {
+        calcState.previousValue = roundCalcNumber(inputValue);
+        calcState.previousIsMoney = calcState.currentIsMoney;
+    } else if (calcState.operator) {
+        const result = calculateBinary(calcState.previousValue, inputValue, calcState.operator);
+        if (result === null) {
+            calcState.error = true;
+            renderCalcDisplay();
+            return;
+        }
+        const combinedMoney = calcState.previousIsMoney || calcState.currentIsMoney;
+        calcState.previousValue = result;
+        calcState.previousIsMoney = combinedMoney;
+        calcState.currentInput = String(result);
+        calcState.currentIsMoney = combinedMoney;
+    }
+
+    calcState.operator = nextOp;
+    calcState.waitingForSecond = true;
+    calcState.justEvaluated = false;
+    calcState.hasActiveEntry = true;
+    renderCalcDisplay();
+}
+
+function handleCalcPercent() {
+    if (calcState.error) {
+        return;
+    }
+
+    const currentVal = Number(calcState.currentInput);
+    let pctResult;
+
+    if (
+        calcState.previousValue !== null &&
+        (calcState.operator === "+" || calcState.operator === "-") &&
+        !calcState.waitingForSecond
+    ) {
+        pctResult = roundCalcNumber((calcState.previousValue * currentVal) / 100);
+    } else {
+        pctResult = roundCalcNumber(currentVal / 100);
+        calcState.waitingForSecond = false;
+    }
+
+    calcState.currentInput = String(pctResult);
+    calcState.hasActiveEntry = true;
+    renderCalcDisplay();
+}
+
+function handleCalcEquals() {
+    if (calcState.error) {
+        return;
+    }
+
+    if (calcState.operator === null || calcState.previousValue === null) {
+        calcState.justEvaluated = true;
+        renderCalcDisplay();
+        return;
+    }
+
+    const rightVal = Number(calcState.currentInput);
+    const result = calculateBinary(calcState.previousValue, rightVal, calcState.operator);
+
+    if (result === null) {
+        calcState.error = true;
+        renderCalcDisplay();
+        return;
+    }
+
+    const resultIsMoney = calcState.previousIsMoney || calcState.currentIsMoney;
+    const exprText =
+        `${formatCalcValue(calcState.previousValue, calcState.previousIsMoney)} ${getOperatorSymbol(calcState.operator)} ${formatCalcValue(rightVal, calcState.currentIsMoney)}`;
+    const resultText = formatCalcValue(result, resultIsMoney);
+
+    recordCalcHistory(exprText, resultText);
+
+    calcState.currentInput = String(result);
+    calcState.currentIsMoney = resultIsMoney;
+    calcState.previousValue = null;
+    calcState.previousIsMoney = false;
+    calcState.operator = null;
+    calcState.waitingForSecond = false;
+    calcState.justEvaluated = true;
+    calcState.hasActiveEntry = true;
+    renderCalcDisplay();
+}
+
+function sendMoneyValueToCalculator(amount) {
+    if (!calcState.open) {
+        openCalculator(false);
+    }
+    if (calcState.minimized && isCalcPhoneViewport()) {
+        calcState.minimized = false;
+        syncCalcMinimizedState();
+        saveCalcState();
+    }
+
+    if (calcState.error) {
+        handleCalcClear();
+    }
+
+    const cleanAmount = roundCalcNumber(amount);
+
+    if (calcState.justEvaluated || !calcState.hasActiveEntry) {
+        // Fresh calculation after "=" or from clean state
+        calcState.previousValue = null;
+        calcState.previousIsMoney = false;
+        calcState.operator = null;
+        calcState.waitingForSecond = false;
+        calcState.justEvaluated = false;
+        calcState.currentInput = String(cleanAmount);
+        calcState.currentIsMoney = true;
+        calcState.hasActiveEntry = true;
+        renderCalcDisplay();
+        return;
+    }
+
+    if (calcState.operator && calcState.waitingForSecond) {
+        // An operator is already waiting for the second number
+        calcState.currentInput = String(cleanAmount);
+        calcState.currentIsMoney = true;
+        calcState.waitingForSecond = false;
+        calcState.hasActiveEntry = true;
+        renderCalcDisplay();
+        return;
+    }
+
+    // A number is already displayed and no operator is waiting: auto-insert "+"
+    const currentVal = Number(calcState.currentInput);
+    if (calcState.operator && calcState.previousValue !== null) {
+        const runningTotal = calculateBinary(calcState.previousValue, currentVal, calcState.operator);
+        if (runningTotal === null) {
+            calcState.error = true;
+            renderCalcDisplay();
+            return;
+        }
+        calcState.previousValue = runningTotal;
+        calcState.previousIsMoney = calcState.previousIsMoney || calcState.currentIsMoney;
+    } else {
+        calcState.previousValue = roundCalcNumber(currentVal);
+        calcState.previousIsMoney = calcState.currentIsMoney;
+    }
+
+    calcState.operator = "+";
+    calcState.waitingForSecond = false;
+    calcState.justEvaluated = false;
+    calcState.currentInput = String(cleanAmount);
+    calcState.currentIsMoney = true;
+    calcState.hasActiveEntry = true;
+    renderCalcDisplay();
+}
+
+function sendPriceToCalculator(price) {
+    sendMoneyValueToCalculator(price);
+}
+
+function useRemainingBudgetInCalc() {
+    const remaining = roundCalcNumber(getRemainingBudget());
+    if (calcState.error) {
+        handleCalcClear();
+    }
+
+    if (calcState.operator && calcState.waitingForSecond) {
+        calcState.currentInput = String(remaining);
+        calcState.currentIsMoney = true;
+        calcState.waitingForSecond = false;
+        calcState.hasActiveEntry = true;
+    } else {
+        calcState.previousValue = null;
+        calcState.previousIsMoney = false;
+        calcState.operator = null;
+        calcState.waitingForSecond = false;
+        calcState.justEvaluated = false;
+        calcState.currentInput = String(remaining);
+        calcState.currentIsMoney = true;
+        calcState.hasActiveEntry = true;
+    }
+
+    renderCalcDisplay();
+}
+
+function clampCalcPosition(x, y) {
+    if (!calcPanel) {
+        return { x: x, y: y };
+    }
+    const rect = calcPanel.getBoundingClientRect();
+    const width = rect.width || 300;
+    const height = rect.height || 430;
+    const maxX = Math.max(8, window.innerWidth - width - 8);
+    const maxY = Math.max(8, window.innerHeight - height - 8);
+    return {
+        x: Math.min(Math.max(8, x), maxX),
+        y: Math.min(Math.max(8, y), maxY)
+    };
+}
+
+function applyCalcPosition() {
+    if (!calcPanel || !calcState.open) {
+        return;
+    }
+
+    if (isCalcPhoneViewport()) {
+        calcPanel.style.left = "";
+        calcPanel.style.top = "";
+        calcPanel.style.right = "";
+        calcPanel.style.bottom = "";
+        return;
+    }
+
+    if (Number.isFinite(calcState.x) && Number.isFinite(calcState.y)) {
+        const clamped = clampCalcPosition(calcState.x, calcState.y);
+        calcState.x = clamped.x;
+        calcState.y = clamped.y;
+        calcPanel.style.left = `${clamped.x}px`;
+        calcPanel.style.top = `${clamped.y}px`;
+        calcPanel.style.right = "auto";
+        calcPanel.style.bottom = "auto";
+    } else {
+        calcPanel.style.left = "";
+        calcPanel.style.top = "";
+        calcPanel.style.right = "";
+        calcPanel.style.bottom = "";
+    }
+}
+
+function updateAppMessagePlacement() {
+    if (!appMessage) {
+        return;
+    }
+
+    appMessage.classList.remove("app-message-top", "app-message-right");
+
+    if (!calcState.open || !calcPanel || calcPanel.hidden || isCalcPhoneViewport()) {
+        return;
+    }
+
+    const calcRect = calcPanel.getBoundingClientRect();
+    const msgWidth = Math.min(420, window.innerWidth - 40);
+    const msgHeight = appMessage.offsetHeight || 52;
+    const candidates = [
+        { cls: [], left: 20, top: window.innerHeight - 16 - msgHeight },
+        { cls: ["app-message-top"], left: 20, top: 90 },
+        { cls: ["app-message-top", "app-message-right"], left: window.innerWidth - 20 - msgWidth, top: 90 },
+        { cls: ["app-message-right"], left: window.innerWidth - 20 - msgWidth, top: window.innerHeight - 16 - msgHeight }
+    ];
+
+    for (const candidate of candidates) {
+        const overlaps =
+            candidate.left < calcRect.right + 12 &&
+            candidate.left + msgWidth > calcRect.left - 12 &&
+            candidate.top < calcRect.bottom + 12 &&
+            candidate.top + msgHeight > calcRect.top - 12;
+
+        if (!overlaps) {
+            for (const className of candidate.cls) {
+                appMessage.classList.add(className);
+            }
+            return;
+        }
+    }
+}
+
+function syncCalcMinimizedState() {
+    if (!calcPanel || !calcMinimize) {
+        return;
+    }
+    const minimizedOnPhone = isCalcPhoneViewport() && calcState.minimized;
+    calcPanel.classList.toggle("is-minimized", minimizedOnPhone);
+    document.body.classList.toggle("calc-minimized", calcState.open && minimizedOnPhone);
+    calcMinimize.setAttribute("aria-pressed", String(calcState.minimized));
+    calcMinimize.setAttribute("aria-label", calcState.minimized ? "Expand calculator" : "Minimize calculator");
+    calcMinimize.textContent = calcState.minimized ? "▴" : "▾";
+    calcMinimize.title = calcState.minimized ? "Expand calculator" : "Minimize calculator";
+}
+
+function syncCalcToggleButton() {
+    if (!calcToggle) {
+        return;
+    }
+    calcToggle.classList.toggle("is-active", calcState.open);
+    calcToggle.setAttribute("aria-pressed", String(calcState.open));
+    calcToggle.setAttribute("aria-label", calcState.open ? "Close calculator" : "Open calculator");
+    calcToggle.title = calcState.open ? "Close calculator" : "Open calculator";
+}
+
+function openCalculator(focusPanel = true) {
+    if (!calcPanel) {
+        return;
+    }
+    clearTimeout(calcCloseTimer);
+    calcPanel.classList.remove("is-closing");
+    calcPanel.hidden = false;
+    calcState.open = true;
+
+    document.body.classList.add("calc-open");
+    syncCalcMinimizedState();
+    syncCalcToggleButton();
+    updateCalcBudgetLine();
+    renderCalcDisplay();
+    applyCalcPosition();
+    updateAppMessagePlacement();
+    saveCalcState();
+
+    if (focusPanel) {
+        calcPanel.focus({ preventScroll: true });
+    }
+}
+
+function closeCalculator(restoreFocus = false) {
+    if (!calcPanel || calcPanel.hidden) {
+        return;
+    }
+
+    calcState.open = false;
+    document.body.classList.remove("calc-open", "calc-minimized");
+    syncCalcToggleButton();
+    updateAppMessagePlacement();
+    saveCalcState();
+
+    clearTimeout(calcCloseTimer);
+    if (calcReducedMotion.matches) {
+        calcPanel.hidden = true;
+        calcPanel.classList.remove("is-closing");
+    } else {
+        calcPanel.classList.add("is-closing");
+        calcCloseTimer = setTimeout(function () {
+            calcPanel.hidden = true;
+            calcPanel.classList.remove("is-closing");
+        }, 150);
+    }
+
+    if (restoreFocus && calcToggle) {
+        calcToggle.focus();
+    }
+}
+
+function toggleCalculatorMinimize() {
+    calcState.minimized = !calcState.minimized;
+    syncCalcMinimizedState();
+    updateAppMessagePlacement();
+    saveCalcState();
+}
+
+// Dragging on desktop title bar
+let calcDragState = null;
+
+if (calcHeader && calcPanel) {
+    calcHeader.addEventListener("pointerdown", function (event) {
+        if (isCalcPhoneViewport() || event.button !== 0 || event.target.closest("button")) {
+            return;
+        }
+        const rect = calcPanel.getBoundingClientRect();
+        calcDragState = {
+            startX: event.clientX,
+            startY: event.clientY,
+            origLeft: rect.left,
+            origTop: rect.top
+        };
+        calcPanel.classList.add("is-dragging");
+        event.preventDefault();
+    });
+
+    document.addEventListener("pointermove", function (event) {
+        if (!calcDragState) {
+            return;
+        }
+        const nextX = calcDragState.origLeft + (event.clientX - calcDragState.startX);
+        const nextY = calcDragState.origTop + (event.clientY - calcDragState.startY);
+        const clamped = clampCalcPosition(nextX, nextY);
+        calcState.x = clamped.x;
+        calcState.y = clamped.y;
+        applyCalcPosition();
+        updateAppMessagePlacement();
+    });
+
+    document.addEventListener("pointerup", function () {
+        if (!calcDragState) {
+            return;
+        }
+        calcDragState = null;
+        calcPanel.classList.remove("is-dragging");
+        saveCalcState();
+    });
+}
+
+if (calcToggle) {
+    calcToggle.addEventListener("click", function () {
+        if (calcState.open) {
+            closeCalculator(false);
+        } else {
+            openCalculator(true);
+        }
+    });
+}
+
+if (calcClose) {
+    calcClose.addEventListener("click", function () {
+        closeCalculator(true);
+    });
+}
+
+if (calcMinimize) {
+    calcMinimize.addEventListener("click", toggleCalculatorMinimize);
+}
+
+if (calcUseBudget) {
+    calcUseBudget.addEventListener("click", useRemainingBudgetInCalc);
+}
+
+if (calcClearHistory) {
+    calcClearHistory.addEventListener("click", clearCalcHistory);
+}
+
+if (calcPanel) {
+    // Button clicks on the keypad
+    calcPanel.addEventListener("click", function (event) {
+        const key = event.target.closest(".calc-key");
+        if (!key) {
+            return;
+        }
+        if (key.dataset.calcDigit !== undefined) {
+            handleCalcDigit(key.dataset.calcDigit);
+        } else if (key.dataset.calcOp) {
+            handleCalcOperator(key.dataset.calcOp);
+        } else if (key.dataset.calcAction === "decimal") {
+            handleCalcDecimal();
+        } else if (key.dataset.calcAction === "clear") {
+            handleCalcClear();
+        } else if (key.dataset.calcAction === "backspace") {
+            handleCalcBackspace();
+        } else if (key.dataset.calcAction === "percent") {
+            handleCalcPercent();
+        } else if (key.dataset.calcAction === "equals") {
+            handleCalcEquals();
+        }
+    });
+
+    // Keep keyboard typing scoped strictly to when focus is inside #calc-panel
+    calcPanel.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            closeCalculator(true);
+            return;
+        }
+
+        if (/^[0-9]$/.test(event.key)) {
+            event.preventDefault();
+            handleCalcDigit(event.key);
+            return;
+        }
+
+        if (event.key === ".") {
+            event.preventDefault();
+            handleCalcDecimal();
+            return;
+        }
+
+        if (event.key === "+" || event.key === "-" || event.key === "*" || event.key === "/") {
+            event.preventDefault();
+            handleCalcOperator(event.key);
+            return;
+        }
+
+        if (event.key === "%") {
+            event.preventDefault();
+            handleCalcPercent();
+            return;
+        }
+
+        if (event.key === "Backspace") {
+            event.preventDefault();
+            handleCalcBackspace();
+            return;
+        }
+
+        if (event.key === "c" || event.key === "C" || event.key === "Delete") {
+            event.preventDefault();
+            handleCalcClear();
+            return;
+        }
+
+        if (event.key === "=") {
+            event.preventDefault();
+            handleCalcEquals();
+            return;
+        }
+
+        if (event.key === "Enter") {
+            const actionBtn = event.target.closest("#calc-close, #calc-minimize, #calc-clear-history, #calc-use-budget");
+            if (!actionBtn) {
+                event.preventDefault();
+                handleCalcEquals();
+            }
+        }
+    });
+}
+
+window.addEventListener("resize", function () {
+    if (calcState.open) {
+        syncCalcMinimizedState();
+        applyCalcPosition();
+        updateAppMessagePlacement();
+    }
+});
+
 loadTheme();
 readSavedState();
+readCalcState();
 
 render();
+renderCalcHistory();
+renderCalcDisplay();
+if (calcState.open) {
+    openCalculator(false);
+} else {
+    syncCalcToggleButton();
+}
