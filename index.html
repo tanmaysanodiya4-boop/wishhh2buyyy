@@ -40,7 +40,7 @@
             <div class="page-heading">
                 <p class="eyebrow">YOUR MONTHLY OVERVIEW</p>
                 <h1 id="dashboard-title">Plan your next purchase.</h1>
-                <p class="page-description">Keep your priorities clear and your spending <input type="datetime-local" name="" id=""> view.</p>
+                <p class="page-description">Keep your priorities clear and your spending under control.</p>
             </div>
 
             <section class="budget-overview" aria-labelledby="budget-title">
@@ -77,13 +77,14 @@
                         <span id="budget-progress-label">₹0 of ₹10,000</span>
                     </div>
                     <progress id="budget-progress" max="100" value="0" aria-label="Monthly budget used">0%</progress>
+                <p id="budget-warning" class="budget-warning" role="alert" aria-live="polite"></p>
                 </div>
 
                 <form id="budget-form" class="budget-form">
                     <label for="budget-limit">Monthly budget</label>
                     <div class="budget-input-wrap">
                         <span aria-hidden="true">₹</span>
-                        <input type="number" id="budget-limit" min="1" step="100" value="10000" required>
+                        <input type="number" id="budget-limit" min="1" step="1" value="10000" required>
                         <button class="secondary-button" type="submit">Update budget</button>
                     </div>
                 </form>
@@ -115,7 +116,13 @@
 
                 <div id="chart-area" class="chart-area" aria-label="Monthly spending chart"></div>
 
-                <button class="text-button" type="button" id="load-sample-data">Load sample data</button>
+                <div class="chart-data-actions">
+                    <button class="text-button" type="button" id="load-sample-data">Load sample data</button>
+                    <button class="text-button" type="button" id="remove-sample-data">Remove sample data</button>
+                    <button class="text-button" type="button" id="export-data">Export JSON</button>
+                    <button class="text-button" type="button" id="import-data">Import JSON</button>
+                    <input type="file" id="import-file" accept=".json" aria-label="Select JSON file to import" hidden>
+                </div>
             </section>
 
             <section class="dashboard-insights" aria-label="Wishlist insights">
@@ -142,6 +149,18 @@
                     <ul id="priority-preview" class="priority-preview">
                         <li class="muted-copy">Your high-priority picks will show up here.</li>
                     </ul>
+                </article>
+            </section>
+
+            <section class="buy-next-section" aria-labelledby="buy-next-title">
+                <article class="insight-panel buy-next-panel" id="buy-next-panel" aria-labelledby="buy-next-title">
+                    <div class="section-heading">
+                        <div>
+                            <p class="eyebrow">SMART SUGGESTION</p>
+                            <h2 id="buy-next-title">Buy next</h2>
+                        </div>
+                    </div>
+                    <div id="buy-next-content" class="buy-next-content"></div>
                 </article>
             </section>
 
@@ -252,7 +271,69 @@
         </section>
     </main>
 
-    <p id="app-message" class="app-message" role="status" aria-live="polite"></p>
+    <div id="app-message" class="app-message" role="status" aria-live="polite"></div>
+
+    <!-- Edit product modal (Batch 3) -->
+    <dialog class="edit-modal" id="edit-modal" aria-labelledby="edit-modal-title">
+        <div class="edit-modal-inner">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">EDIT PRODUCT</p>
+                    <h2 id="edit-modal-title">Edit item</h2>
+                </div>
+                <button class="edit-modal-close secondary-button" type="button" aria-label="Close edit dialog">Close</button>
+            </div>
+            <form id="edit-form" class="form-grid" novalidate>
+                <div class="form-field">
+                    <label for="edit-name">Product name</label>
+                    <input type="text" id="edit-name">
+                </div>
+                <div class="form-field">
+                    <label for="edit-link">Product URL</label>
+                    <input type="url" id="edit-link">
+                </div>
+                <div class="form-field">
+                    <label for="edit-category">Category</label>
+                    <select id="edit-category">
+                        <option value="electronics">Electronics</option>
+                        <option value="home-appliances">Home Appliances</option>
+                        <option value="home-living">Home &amp; Living</option>
+                        <option value="fashion">Fashion</option>
+                        <option value="books">Books</option>
+                        <option value="beauty">Beauty &amp; Personal Care</option>
+                        <option value="sports">Sports &amp; Outdoors</option>
+                        <option value="other">Other</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="edit-price">Price</label>
+                    <input type="number" id="edit-price" min="0" step="0.01">
+                </div>
+                <div class="form-field">
+                    <label for="edit-priority">Priority</label>
+                    <select id="edit-priority">
+                        <option value="High">High</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Low">Low</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="edit-target-date">Target date <span class="optional-label">Optional</span></label>
+                    <input type="date" id="edit-target-date">
+                </div>
+                <div class="form-field">
+                    <label for="edit-saved-amount">Saved so far <span class="optional-label">Optional</span></label>
+                    <input type="number" id="edit-saved-amount" min="0" step="1" placeholder="0">
+                </div>
+                <div class="form-field form-field-wide">
+                    <label for="edit-notes">Notes <span class="optional-label">Optional</span></label>
+                    <textarea id="edit-notes" rows="3" placeholder="What do you like about it?"></textarea>
+                </div>
+                <p id="edit-form-message" class="form-message" role="alert"></p>
+                <button class="primary-button" type="submit">Save changes</button>
+            </form>
+        </div>
+    </dialog>
 
     <script src="script.js"></script>
 

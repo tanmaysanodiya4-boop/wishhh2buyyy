@@ -51,6 +51,25 @@ const themeToggleIcon = themeToggle.querySelector(".theme-toggle-icon");
 const themeToggleLabel = themeToggle.querySelector(".theme-toggle-label");
 
 const chartArea = document.querySelector("#chart-area");
+
+// Edit modal elements (Batch 3)
+const editModal      = document.querySelector("#edit-modal");
+const editForm       = document.querySelector("#edit-form");
+const editNameInput       = document.querySelector("#edit-name");
+const editLinkInput       = document.querySelector("#edit-link");
+const editCategoryInput   = document.querySelector("#edit-category");
+const editPriceInput      = document.querySelector("#edit-price");
+const editPriorityInput   = document.querySelector("#edit-priority");
+const editTargetDateInput = document.querySelector("#edit-target-date");
+const editNotesInput      = document.querySelector("#edit-notes");
+const editFormMessage     = document.querySelector("#edit-form-message");
+const editModalClose      = document.querySelector(".edit-modal-close");
+const editSavedAmountInput = document.querySelector("#edit-saved-amount");
+
+// Export / Import elements (Batch 3)
+const exportDataButton = document.querySelector("#export-data");
+const importDataButton = document.querySelector("#import-data");
+const importFileInput  = document.querySelector("#import-file");
 const chartCategory = document.querySelector("#chart-category");
 const loadSampleButton = document.querySelector("#load-sample-data");
 const chartChange = document.querySelector("#chart-change");
@@ -514,7 +533,14 @@ function readSavedState() {
                     createdAt:
                         Number.isFinite(product.createdAt)
                             ? product.createdAt
-                            : Date.now()
+                            : Date.now(),
+
+                    // Batch 4: saved-so-far amount (safe default = 0)
+                    savedAmount:
+                        Number.isFinite(product.savedAmount) &&
+                        product.savedAmount >= 0
+                            ? product.savedAmount
+                            : 0
                 };
             });
 
@@ -710,6 +736,20 @@ function renderDashboard() {
 
 
     // --------------------------
+    // Budget warning
+    // --------------------------
+
+    renderBudgetWarning(progress);
+
+
+    // --------------------------
+    // Buy next suggestion
+    // --------------------------
+
+    renderBuyNext(remaining);
+
+
+    // --------------------------
     // Category summary
     // --------------------------
 
@@ -723,6 +763,124 @@ function renderDashboard() {
     renderPriorityPreview();
 }
 
+
+// ------------------------------------------
+// 13b. BUDGET WARNING MESSAGE
+// ------------------------------------------
+
+function renderBudgetWarning(progressPercent) {
+
+    const warningEl = document.querySelector("#budget-warning");
+    if (!warningEl) { return; }
+
+    warningEl.textContent = "";
+    warningEl.className = "budget-warning";
+
+    if (progressPercent >= 100) {
+        warningEl.textContent =
+            "You have exceeded your monthly budget.";
+        warningEl.className = "budget-warning budget-warning-over";
+    } else if (progressPercent >= 80) {
+        const pct = Math.round(progressPercent);
+        warningEl.textContent =
+            `Heads up — you have used ${pct}% of your monthly budget.`;
+        warningEl.className = "budget-warning budget-warning-caution";
+    }
+}
+
+
+// ------------------------------------------
+// 13c. BUY NEXT SUGGESTION
+// ------------------------------------------
+
+function renderBuyNext(remaining) {
+
+    const panel = document.querySelector("#buy-next-content");
+    if (!panel) { return; }
+
+    panel.textContent = "";
+
+    // Only consider unpurchased products
+    const wanted = products.filter(function (p) { return !p.purchased; });
+
+    if (wanted.length === 0) {
+        const msg = document.createElement("p");
+        msg.className = "muted-copy";
+        msg.textContent = "Everything on your wishlist is purchased.";
+        panel.append(msg);
+        return;
+    }
+
+    // Priority rank: High = 0, Medium = 1, Low = 2
+    // Sort: highest priority first, then cheapest first within same priority
+    const sorted = wanted.slice().sort(function (a, b) {
+        const rankDiff = priorityRank[a.priority] - priorityRank[b.priority];
+        return rankDiff !== 0 ? rankDiff : a.price - b.price;
+    });
+
+    // Find the best item that fits the remaining budget
+    const fits = sorted.find(function (p) { return p.price <= remaining; });
+
+    if (fits) {
+        // Build the "Buy next" suggestion card
+        const row = document.createElement("div");
+        row.className = "buy-next-row";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "buy-next-name";
+        nameEl.textContent = fits.name;
+
+        const priceEl = document.createElement("strong");
+        priceEl.className = "buy-next-price";
+        priceEl.textContent = formatRupees(fits.price);
+
+        const badge = document.createElement("span");
+        badge.className = "priority-badge priority-" + fits.priority.toLowerCase();
+        badge.textContent = fits.priority + " priority";
+
+        const tip = document.createElement("p");
+        tip.className = "buy-next-tip";
+        tip.textContent = "Fits your remaining budget this month.";
+
+        row.append(nameEl, priceEl);
+        panel.append(row, badge, tip);
+
+    } else {
+        // Nothing fits — show the closest item (smallest gap to budget)
+        const closest = sorted.reduce(function (best, p) {
+            const gap = p.price - remaining;
+            const bestGap = best.price - remaining;
+            return gap < bestGap ? p : best;
+        });
+
+        const msg = document.createElement("p");
+        msg.className = "muted-copy";
+        msg.textContent = "No items fit your remaining budget this month.";
+
+        const row = document.createElement("div");
+        row.className = "buy-next-row";
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "buy-next-name";
+        nameEl.textContent = closest.name;
+
+        const priceEl = document.createElement("strong");
+        priceEl.className = "buy-next-price";
+        priceEl.textContent = formatRupees(closest.price);
+
+        const shortfall = closest.price - remaining;
+        const tip = document.createElement("p");
+        tip.className = "buy-next-tip buy-next-tip-short";
+        tip.textContent = `Closest fit — ${formatRupees(shortfall)} over your remaining budget.`;
+
+        const badge = document.createElement("span");
+        badge.className = "priority-badge priority-" + closest.priority.toLowerCase();
+        badge.textContent = closest.priority + " priority";
+
+        row.append(nameEl, priceEl);
+        panel.append(msg, row, badge, tip);
+    }
+}
 
 // ------------------------------------------
 // 14. CATEGORY SUMMARY
@@ -1070,6 +1228,9 @@ function renderWishlist() {
     // CREATE EACH PRODUCT CARD
     // --------------------------------------
 
+    // Calculate remaining budget once for the whole render pass
+    const remainingBudget = monthlyBudget - getCurrentMonthSpent();
+
     for (const product of visibleProducts) {
 
         const card =
@@ -1161,7 +1322,7 @@ function renderWishlist() {
             );
 
 
-        // Target date
+        // Target date  (Batch 4: warnings for overdue / due-soon)
 
         if (product.targetDate) {
 
@@ -1179,6 +1340,32 @@ function renderWishlist() {
 
             date.textContent =
                 ` · Target: ${formattedDate}`;
+
+
+            // Compute days until target (negative = overdue)
+            if (!product.purchased) {
+                const todayMidnight = new Date();
+                todayMidnight.setHours(0, 0, 0, 0);
+                const targetDateObj = new Date(`${product.targetDate}T00:00:00`);
+                const daysUntil = Math.ceil(
+                    (targetDateObj - todayMidnight) / (1000 * 60 * 60 * 24)
+                );
+
+                if (daysUntil < 0) {
+                    // Overdue
+                    date.className = "date-overdue";
+                    date.textContent =
+                        ` · ⚠ Overdue · Target: ${formattedDate}`;
+                    card.classList.add("has-date-warning");
+                } else if (daysUntil <= 7) {
+                    // Due within a week
+                    date.className = "date-soon";
+                    const dueLabel = daysUntil === 0 ? "today" : `${daysUntil}d left`;
+                    date.textContent =
+                        ` · Target: ${formattedDate} (${dueLabel})`;
+                    card.classList.add("has-date-warning");
+                }
+            }
 
 
             meta.append(
@@ -1229,6 +1416,68 @@ function renderWishlist() {
             formatRupees(
                 product.price
             );
+
+
+        // ----------------------------------
+        // AFFORDABILITY BADGE
+        // ----------------------------------
+
+        // Only show the badge on items not yet purchased
+        if (!product.purchased) {
+
+            const affordBadge = document.createElement("span");
+
+            if (product.price <= remainingBudget) {
+                affordBadge.className = "afford-badge afford-fits";
+                affordBadge.textContent = "Fits this month";
+            } else {
+                const over = product.price - remainingBudget;
+                affordBadge.className = "afford-badge afford-over";
+                affordBadge.textContent = `${formatRupees(over)} over budget`;
+            }
+
+            details.append(affordBadge);
+
+            // "About N months" note for items that cost more than the monthly budget
+            if (product.price > monthlyBudget && monthlyBudget > 0) {
+                const months = Math.ceil(product.price / monthlyBudget);
+                const monthsNote = document.createElement("p");
+                monthsNote.className = "months-note";
+                monthsNote.textContent =
+                    `About ${months} month${months === 1 ? "" : "s"} of budget`;
+                details.append(monthsNote);
+            }
+        }
+
+
+        // ----------------------------------
+        // SAVINGS PROGRESS (Batch 4)
+        // ----------------------------------
+
+        // Only show for unpurchased items that have a price > 0
+        if (!product.purchased && product.price > 0) {
+            const savedAmount = product.savedAmount || 0;
+            if (savedAmount > 0) {
+                const pct = Math.min(100, Math.round((savedAmount / product.price) * 100));
+
+                const savingsWrap = document.createElement("div");
+                savingsWrap.className = "savings-progress-wrap";
+
+                const savingsLabel = document.createElement("p");
+                savingsLabel.className = "savings-label";
+                savingsLabel.textContent =
+                    formatRupees(savedAmount) + " saved of " + formatRupees(product.price);
+
+                const savingsBar = document.createElement("progress");
+                savingsBar.className = "savings-bar";
+                savingsBar.max = 100;
+                savingsBar.value = pct;
+                savingsBar.setAttribute("aria-label", "Savings progress");
+
+                savingsWrap.append(savingsLabel, savingsBar);
+                details.append(savingsWrap);
+            }
+        }
 
 
         // ----------------------------------
@@ -1371,37 +1620,7 @@ function renderWishlist() {
         removeButton.addEventListener(
             "click",
             function () {
-
-                const confirmed =
-                    confirm(
-                        `Remove "${product.name}" from your wishlist?`
-                    );
-
-
-                if (!confirmed) {
-                    return;
-                }
-
-
-                products =
-                    products.filter(
-                        function (item) {
-
-                            return (
-                                item.id !==
-                                product.id
-                            );
-                        }
-                    );
-
-
-                saveState();
-
-                renderDashboard();
-
-                renderWishlist();
-
-                renderChart();
+                removeProductWithUndo(product.id, product.name);
             }
         );
 
@@ -1422,7 +1641,18 @@ function renderWishlist() {
             "wishlist-card-actions";
 
 
+        // Edit button (Batch 3)
+        const editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "secondary-button";
+        editButton.textContent = "Edit";
+        editButton.setAttribute("aria-label", `Edit ${product.name}`);
+        editButton.addEventListener("click", function () {
+            openEditModal(product);
+        });
+
         actions.append(
+            editButton,
             purchaseButton,
             removeButton
         );
@@ -1866,7 +2096,8 @@ function loadSampleData() {
             targetDate: "",
             purchased: true,
             purchasedAt: date.getTime(),
-            createdAt: date.getTime()
+            createdAt: date.getTime(),
+            savedAmount: 0
         });
     });
 
@@ -2289,7 +2520,10 @@ productForm.addEventListener(
                 null,
 
             createdAt:
-                Date.now()
+                Date.now(),
+
+            savedAmount:
+                0
         };
 
 
@@ -2343,6 +2577,311 @@ productForm.addEventListener(
 
 
 // ------------------------------------------
+// BATCH 3-A: EDIT PRODUCT MODAL
+// ------------------------------------------
+
+// Holds reference to the product object currently being edited.
+let editingProduct = null;
+
+function openEditModal(product) {
+    editingProduct = product;
+
+    // Populate all fields from the product
+    editNameInput.value       = product.name;
+    editLinkInput.value       = product.url;
+    editCategoryInput.value   = product.category;
+    editPriceInput.value      = String(product.price);
+    editPriorityInput.value   = product.priority;
+    editTargetDateInput.value = product.targetDate || "";
+    editNotesInput.value      = product.notes || "";
+    if (editSavedAmountInput) {
+        editSavedAmountInput.value = String(product.savedAmount || 0);
+    }
+    editFormMessage.textContent = "";
+
+    editModal.showModal();
+    editNameInput.focus();
+}
+
+function closeEditModal() {
+    editModal.close();
+    editingProduct = null;
+}
+
+editModalClose.addEventListener("click", closeEditModal);
+
+// Close when clicking the backdrop (outside the modal content)
+editModal.addEventListener("click", function (event) {
+    if (event.target === editModal) {
+        closeEditModal();
+    }
+});
+
+// Close on Escape (browsers do this natively for <dialog>, but we
+// still need to clear editingProduct)
+editModal.addEventListener("close", function () {
+    editingProduct = null;
+});
+
+editForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+
+    if (!editingProduct) { return; }
+
+    // --- Read values ---
+    const name      = editNameInput.value.trim();
+    const url       = editLinkInput.value.trim();
+    const price     = Number(editPriceInput.value);
+    const category  = editCategoryInput.value;
+    const priority  = editPriorityInput.value;
+    const notes     = editNotesInput.value.trim();
+    const targetDate = editTargetDateInput.value;
+
+    // --- Validate (same rules as add form) ---
+    if (name === "") {
+        editFormMessage.textContent = "Please enter a product name.";
+        editNameInput.focus();
+        return;
+    }
+
+    if (url === "") {
+        editFormMessage.textContent = "Please enter a product URL.";
+        editLinkInput.focus();
+        return;
+    }
+
+    let parsedUrl;
+    try {
+        parsedUrl = new URL(url);
+    } catch {
+        editFormMessage.textContent = "Please enter a valid URL.";
+        editLinkInput.focus();
+        return;
+    }
+
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        editFormMessage.textContent = "URL must start with http:// or https://.";
+        editLinkInput.focus();
+        return;
+    }
+
+    if (editPriceInput.value === "" || !Number.isFinite(price) || price <= 0) {
+        editFormMessage.textContent = "Please enter a price greater than zero.";
+        editPriceInput.focus();
+        return;
+    }
+
+    // Duplicate name check — allow the same name as the item being edited
+    const duplicate = products.some(function (p) {
+        return p.id !== editingProduct.id &&
+               p.name.toLowerCase() === name.toLowerCase();
+    });
+    if (duplicate) {
+        editFormMessage.textContent = "Another wishlist item already has this name.";
+        editNameInput.focus();
+        return;
+    }
+
+    // --- Apply changes in-place ---
+    editingProduct.name       = name;
+    editingProduct.url        = parsedUrl.href;
+    editingProduct.price      = price;
+    editingProduct.category   = category;
+    editingProduct.priority   = priority;
+    editingProduct.notes      = notes;
+    editingProduct.targetDate = targetDate;
+    if (editSavedAmountInput) {
+        editingProduct.savedAmount = Math.max(0, Number(editSavedAmountInput.value) || 0);
+    }
+
+    saveState();
+    render();
+    closeEditModal();
+    showAppMessage(`"${name}" was updated.`);
+});
+
+
+// ------------------------------------------
+// BATCH 3-B: UNDO REMOVE
+// ------------------------------------------
+
+// Stores the last removed product and its original position for undo.
+let undoProduct  = null;
+let undoIndex    = -1;
+let undoTimer    = null;
+
+function removeProductWithUndo(productId, productName) {
+
+    // Find the index before removing
+    const index = products.findIndex(function (p) { return p.id === productId; });
+    if (index === -1) { return; }
+
+    // Stash for undo
+    undoProduct = products[index];
+    undoIndex   = index;
+
+    // Remove from array
+    products.splice(index, 1);
+    // Also clear it from the renderedCardIds so it can animate back in
+    renderedCardIds.delete(productId);
+
+    saveState();
+    render();
+
+    // Show app message with an Undo button
+    // We clear the message bar text and append two child nodes safely.
+    clearTimeout(undoTimer);
+    appMessage.textContent = "";
+
+    const msgText = document.createElement("span");
+    msgText.textContent = `"${productName}" removed. `;
+
+    const undoBtn = document.createElement("button");
+    undoBtn.className = "undo-button";
+    undoBtn.textContent = "Undo";
+    undoBtn.type = "button";
+    undoBtn.setAttribute("aria-label", `Undo removal of ${productName}`);
+    undoBtn.addEventListener("click", function () {
+        if (undoProduct) {
+            // Re-insert at original position
+            products.splice(undoIndex, 0, undoProduct);
+            undoProduct = null;
+            undoIndex   = -1;
+            clearTimeout(undoTimer);
+            saveState();
+            render();
+            showAppMessage(`"${productName}" restored.`);
+        }
+    });
+
+    appMessage.append(msgText, undoBtn);
+    appMessage.classList.add("is-visible");
+    // pointer-events: none is on .app-message by default; override while visible
+    appMessage.style.pointerEvents = "auto";
+
+    undoTimer = setTimeout(function () {
+        appMessage.classList.remove("is-visible");
+        appMessage.style.pointerEvents = "";
+        undoProduct = null;
+        undoIndex   = -1;
+    }, 5000);
+}
+
+
+// ------------------------------------------
+// BATCH 3-C: EXPORT & IMPORT
+// ------------------------------------------
+
+function exportData() {
+    const state = JSON.stringify({ products: products, monthlyBudget: monthlyBudget }, null, 2);
+    const blob  = new Blob([state], { type: "application/json" });
+    const url   = URL.createObjectURL(blob);
+
+    const link  = document.createElement("a");
+    link.href   = url;
+    link.download = "my-wishlist.json";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    showAppMessage("Wishlist exported as my-wishlist.json.");
+}
+
+function importData(file) {
+
+    if (!file) { return; }
+
+    const reader = new FileReader();
+
+    reader.addEventListener("load", function () {
+
+        let state;
+        try {
+            state = JSON.parse(reader.result);
+        } catch {
+            showAppMessage("Import failed: file is not valid JSON.");
+            return;
+        }
+
+        // Run through the same validation as readSavedState
+        if (!state || !Array.isArray(state.products)) {
+            showAppMessage("Import failed: missing products list.");
+            return;
+        }
+
+        if (
+            Number.isFinite(state.monthlyBudget) &&
+            state.monthlyBudget > 0
+        ) {
+            monthlyBudget = state.monthlyBudget;
+        }
+
+        const imported = state.products
+            .filter(function (product) {
+                return (
+                    product &&
+                    typeof product.name === "string" && product.name.trim() !== "" &&
+                    typeof product.url  === "string" &&
+                    Number.isFinite(product.price)  && product.price > 0
+                );
+            })
+            .map(function (product, index) {
+                return {
+                    id:         product.id || `imported-${Date.now()}-${index}`,
+                    name:       product.name,
+                    url:        product.url,
+                    price:      product.price,
+                    category:   categories.some(function (c) { return c.value === product.category; })
+                                    ? product.category : "other",
+                    priority:   ["High", "Medium", "Low"].includes(product.priority)
+                                    ? product.priority : "Medium",
+                    notes:      typeof product.notes === "string" ? product.notes : "",
+                    targetDate: typeof product.targetDate === "string" ? product.targetDate : "",
+                    purchased:  product.purchased === true,
+                    purchasedAt: Number.isFinite(product.purchasedAt) ? product.purchasedAt : null,
+                    createdAt:  Number.isFinite(product.createdAt) ? product.createdAt : Date.now(),
+                    savedAmount: Number.isFinite(product.savedAmount) && product.savedAmount >= 0
+                                     ? product.savedAmount : 0
+                };
+            });
+
+        if (imported.length === 0) {
+            showAppMessage("Import failed: no valid products found in file.");
+            return;
+        }
+
+        // Replace current data and persist
+        products = imported;
+        renderedCardIds.clear();
+        saveState();
+        render();
+        showAppMessage(`Imported ${imported.length} product${imported.length === 1 ? "" : "s"} successfully.`);
+    });
+
+    reader.addEventListener("error", function () {
+        showAppMessage("Import failed: could not read the file.");
+    });
+
+    reader.readAsText(file);
+}
+
+if (exportDataButton) {
+    exportDataButton.addEventListener("click", exportData);
+}
+
+if (importDataButton && importFileInput) {
+    importDataButton.addEventListener("click", function () {
+        importFileInput.value = ""; // allow re-importing same file
+        importFileInput.click();
+    });
+    importFileInput.addEventListener("change", function () {
+        importData(importFileInput.files[0]);
+    });
+}
+
+
+// ------------------------------------------
 // 27. START APPLICATION
 // ------------------------------------------
 
@@ -2369,6 +2908,33 @@ loadSampleButton.addEventListener(
     "click",
     loadSampleData
 );
+
+
+// Remove sample data
+const removeSampleButton = document.querySelector("#remove-sample-data");
+
+function removeSampleData() {
+    const before = products.length;
+    products = products.filter(function (p) {
+        return !String(p.id).startsWith("sample-");
+    });
+    const removed = before - products.length;
+    if (removed === 0) {
+        showAppMessage("No sample data found.");
+        return;
+    }
+    // Clear removed IDs from the animation tracker
+    renderedCardIds.clear();
+    saveState();
+    render();
+    showAppMessage(
+        `${removed} sample item${removed === 1 ? "" : "s"} removed.`
+    );
+}
+
+if (removeSampleButton) {
+    removeSampleButton.addEventListener("click", removeSampleData);
+}
 
 loadTheme();
 readSavedState();

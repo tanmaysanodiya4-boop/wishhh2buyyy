@@ -1050,6 +1050,242 @@ h2 {
 	outline-offset: 3px;
 }
 
+/* ------------------------------------------
+   BATCH 2: AFFORDABILITY & BUY NEXT STYLES
+   ------------------------------------------ */
+
+/* Affordability badge on wishlist cards */
+.afford-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 99px;
+	font-size: 10px;
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+.afford-fits {
+	background: rgba(74, 222, 128, 0.13);
+	color: #4ade80;
+	border: 1px solid rgba(74, 222, 128, 0.25);
+}
+
+:root[data-theme="light"] .afford-fits {
+	background: rgba(22, 163, 74, 0.1);
+	color: #166534;
+	border-color: rgba(22, 163, 74, 0.3);
+}
+
+.afford-over {
+	background: rgba(255, 177, 102, 0.13);
+	color: var(--warning);
+	border: 1px solid rgba(255, 177, 102, 0.25);
+}
+
+/* "About N months of budget" note */
+.months-note {
+	margin: 0;
+	color: var(--muted);
+	font-size: 11px;
+	font-style: italic;
+}
+
+/* Budget warning below the progress bar */
+.budget-warning {
+	margin: 6px 0 0;
+	font-size: 12px;
+	min-height: 18px;
+}
+
+.budget-warning-caution {
+	color: var(--warning);
+}
+
+.budget-warning-over {
+	color: var(--highlight);
+	font-weight: 700;
+}
+
+/* Buy next section */
+.buy-next-section {
+	margin-bottom: 35px;
+}
+
+.buy-next-panel {
+	background: linear-gradient(135deg, var(--surface-raised), var(--surface));
+}
+
+.buy-next-content {
+	display: grid;
+	gap: 8px;
+}
+
+.buy-next-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.buy-next-name {
+	color: var(--text);
+	font-size: 16px;
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+
+.buy-next-price {
+	color: var(--accent-text);
+	font-size: 16px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.buy-next-tip {
+	margin: 0;
+	color: #4ade80;
+	font-size: 12px;
+}
+
+:root[data-theme="light"] .buy-next-tip {
+	color: #166534;
+}
+
+.buy-next-tip-short {
+	color: var(--warning);
+}
+
+:root[data-theme="light"] .buy-next-tip-short {
+	color: var(--warning);
+}
+
+/* ------------------------------------------
+   BATCH 3: EDIT MODAL, UNDO, EXPORT/IMPORT
+   ------------------------------------------ */
+
+/* Chart data action row */
+.chart-data-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+
+/* Edit modal dialog */
+.edit-modal {
+	width: min(100% - 32px, 820px);
+	max-height: min(90vh, 700px);
+	overflow: hidden;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.edit-modal::backdrop {
+	background: rgba(0, 0, 0, 0.62);
+	backdrop-filter: blur(4px);
+}
+
+:root[data-theme="light"] .edit-modal::backdrop {
+	background: rgba(20, 55, 70, 0.45);
+}
+
+.edit-modal-inner {
+	padding: 28px 28px 32px;
+	overflow-y: auto;
+	max-height: min(90vh, 700px);
+}
+
+/* Undo button inside app-message */
+.undo-button {
+	margin-left: 6px;
+	padding: 2px 10px;
+	border: 1px solid var(--warning);
+	border-radius: 5px;
+	background: transparent;
+	color: var(--warning);
+	font-size: 12px;
+	font-weight: 700;
+	cursor: pointer;
+	transition: background-color var(--ease), color var(--ease);
+}
+
+.undo-button:hover {
+	background: var(--warning);
+	color: var(--page);
+}
+
+.undo-button:focus-visible {
+	outline: 2px solid var(--warning);
+	outline-offset: 2px;
+}
+
+
+
+/* ------------------------------------------
+   BATCH 4: SAVINGS PROGRESS & DATE WARNINGS
+   ------------------------------------------ */
+
+/* Savings progress bar on wishlist cards */
+.savings-progress-wrap {
+	margin: 5px 0 0;
+	display: grid;
+	gap: 4px;
+}
+
+.savings-label {
+	margin: 0;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.savings-bar {
+	width: 100%;
+	height: 6px;
+	border: 0;
+	border-radius: 99px;
+	background: var(--line);
+	accent-color: var(--accent);
+	display: block;
+}
+
+.savings-bar::-webkit-progress-bar {
+	background: var(--line);
+	border-radius: 99px;
+}
+
+.savings-bar::-webkit-progress-value {
+	background: linear-gradient(90deg, var(--accent), var(--highlight));
+	border-radius: 99px;
+}
+
+.savings-bar::-moz-progress-bar {
+	background: linear-gradient(90deg, var(--accent), var(--highlight));
+	border-radius: 99px;
+}
+
+/* Target-date warning states */
+.date-overdue {
+	color: var(--highlight);
+	font-weight: 700;
+}
+
+.date-soon {
+	color: var(--warning);
+	font-weight: 600;
+}
+
+.wishlist-card.has-date-warning {
+	border-color: var(--warning);
+}
+
+.wishlist-card.has-date-warning:hover {
+	border-color: var(--highlight);
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
