@@ -14,7 +14,7 @@
         <div class="topbar-inner">
             <a class="brand" href="#dashboard-view" aria-label="My Wishlist dashboard">
                 <span class="brand-mark" aria-hidden="true">W</span>
-                <span>My Wishlist</span>
+                <span class="brand-name">My Wishlist</span>
             </a>
 
             <div class="topbar-actions">
@@ -35,6 +35,10 @@
                 <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to light mode" aria-pressed="false">
                     <span class="theme-toggle-icon" aria-hidden="true">☀</span>
                     <span class="theme-toggle-label">Light mode</span>
+                </button>
+
+                <button class="features-toggle" id="features-toggle" type="button" aria-label="Features and settings" aria-expanded="false" aria-haspopup="true" aria-controls="features-menu" title="Features and settings">
+                    <span class="features-toggle-icon" aria-hidden="true">⋮</span>
                 </button>
             </div>
         </div>
@@ -277,6 +281,17 @@
     </main>
 
     <div id="app-message" class="app-message" role="status" aria-live="polite"></div>
+
+    <section id="features-menu" class="features-menu" role="dialog" aria-labelledby="features-menu-title" tabindex="-1" hidden>
+        <div class="features-menu-head">
+            <div>
+                <p class="eyebrow features-eyebrow">OPTIONAL TOOLS</p>
+                <h2 id="features-menu-title" class="features-menu-title">Features</h2>
+            </div>
+            <button id="features-menu-close" class="features-menu-close" type="button" aria-label="Close features menu" title="Close features menu">×</button>
+        </div>
+        <div id="features-menu-list" class="features-menu-list"></div>
+    </section>
 
     <!-- Edit product modal (Batch 3) -->
     <dialog class="edit-modal" id="edit-modal" aria-labelledby="edit-modal-title">

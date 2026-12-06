@@ -2,6 +2,10 @@
 // PERSONAL WISHLIST & BUDGET TRACKER
 // ==========================================
 
+const WORK_DAYS_PER_MONTH = 22;
+const WORK_HOURS_PER_DAY = 8;
+const WORK_HOURS_PER_MONTH = WORK_DAYS_PER_MONTH * WORK_HOURS_PER_DAY;
+
 // ------------------------------------------
 // 1. GET ELEMENTS FROM HTML
 // ------------------------------------------
@@ -31,6 +35,8 @@ const budgetProgressLabel = document.querySelector("#budget-progress-label");
 
 const budgetForm = document.querySelector("#budget-form");
 const budgetLimitInput = document.querySelector("#budget-limit");
+let incomeForm = null;
+let monthlyIncomeInput = null;
 
 const categorySummary = document.querySelector("#category-summary");
 const priorityPreview = document.querySelector("#priority-preview");
@@ -91,6 +97,12 @@ const calcHistoryList  = document.querySelector("#calc-history-list");
 const calcClearHistory = document.querySelector("#calc-clear-history");
 const calcOpButtons    = calcPanel ? calcPanel.querySelectorAll("[data-calc-op]") : [];
 
+// Features menu elements
+const featuresToggle   = document.querySelector("#features-toggle");
+const featuresMenu     = document.querySelector("#features-menu");
+const featuresMenuClose = document.querySelector("#features-menu-close");
+const featuresMenuList = document.querySelector("#features-menu-list");
+
 
 // ------------------------------------------
 // 2. APPLICATION DATA
@@ -98,10 +110,13 @@ const calcOpButtons    = calcPanel ? calcPanel.querySelectorAll("[data-calc-op]"
 
 const storageKey = "my-wishlist-state-v1";
 const themeStorageKey = "my-wishlist-theme-v1";
+const featuresStorageKey = "my-wishlist-features-v1";
 
 let products = [];
 let monthlyBudget = 10000;
+let monthlyIncome = 0;
 let activeTheme = "dark";
+let featureSettings = {};
 
 // Tracks which product IDs have already been rendered at least once.
 // Cards only get the fade-up animation the very first time they appear.
@@ -244,6 +259,64 @@ function formatRupees(amount) {
     return `₹${amount.toLocaleString("en-IN", {
         maximumFractionDigits: 2
     })}`;
+}
+
+
+// ------------------------------------------
+// 5b. WORK HOURS CALCULATION
+// ------------------------------------------
+
+function sanitizeMonthlyIncome(value) {
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function formatWorkValue(value) {
+    const rounded = Math.round((value + Number.EPSILON) * 10) / 10;
+    return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function getWorkTimeLabel(price) {
+    if (
+        !isFeatureEnabled("work-hours") ||
+        !Number.isFinite(monthlyIncome) ||
+        monthlyIncome <= 0 ||
+        !Number.isFinite(price) ||
+        price <= 0
+    ) {
+        return "";
+    }
+
+    const hourlyRate = monthlyIncome / WORK_HOURS_PER_MONTH;
+    if (!Number.isFinite(hourlyRate) || hourlyRate <= 0) {
+        return "";
+    }
+
+    const workHours = price / hourlyRate;
+
+    if (workHours < 1) {
+        const minutes = Math.round(workHours * 60);
+        if (minutes < 60) {
+            return `≈ ${Math.max(1, minutes)} min of work`;
+        }
+    }
+
+    if (workHours < WORK_HOURS_PER_DAY) {
+        const hoursText = formatWorkValue(workHours);
+        const unit = hoursText === "1" ? "hr" : "hrs";
+        return `≈ ${hoursText} ${unit} of work`;
+    }
+
+    if (workHours < WORK_HOURS_PER_MONTH) {
+        const roundedHours = Math.max(WORK_HOURS_PER_DAY, Math.round(workHours));
+        const daysText = formatWorkValue(workHours / WORK_HOURS_PER_DAY);
+        const hourUnit = roundedHours === 1 ? "hr" : "hrs";
+        const dayUnit = daysText === "1" ? "work day" : "work days";
+        return `≈ ${roundedHours} ${hourUnit} (${daysText} ${dayUnit})`;
+    }
+
+    const monthsText = formatWorkValue(workHours / WORK_HOURS_PER_MONTH);
+    const monthUnit = monthsText === "1" ? "month" : "months";
+    return `≈ ${monthsText} ${monthUnit} of work`;
 }
 
 
@@ -412,7 +485,8 @@ function saveState() {
 
         const state = {
             products: products,
-            monthlyBudget: monthlyBudget
+            monthlyBudget: monthlyBudget,
+            monthlyIncome: monthlyIncome
         };
 
         localStorage.setItem(
@@ -478,6 +552,8 @@ function readSavedState() {
             monthlyBudget =
                 state.monthlyBudget;
         }
+
+        monthlyIncome = sanitizeMonthlyIncome(state.monthlyIncome);
 
 
         // Restore products
@@ -754,6 +830,13 @@ function renderDashboard() {
 
     budgetLimitInput.value =
         String(monthlyBudget);
+
+    if (monthlyIncomeInput) {
+        monthlyIncomeInput.value =
+            monthlyIncome > 0
+                ? String(monthlyIncome)
+                : "";
+    }
 
 
     // --------------------------
@@ -1285,8 +1368,18 @@ function renderWishlist() {
             document.createElement("div");
 
 
-        const price =
-            document.createElement("button");
+        const priceWrap =
+            document.createElement("div");
+
+        priceWrap.className =
+            "wishlist-card-price-wrap";
+        priceWrap.dataset.productId =
+            product.id;
+
+        const price = createCardPriceElement(product);
+
+        const workTime =
+            document.createElement("p");
 
 
         const priority =
@@ -1436,24 +1529,11 @@ function renderWishlist() {
         // PRICE
         // ----------------------------------
 
-        price.type = "button";
-        price.className =
-            "wishlist-card-price";
-        price.title = "Add to calculator";
-        price.setAttribute(
-            "aria-label",
-            `Add ${formatRupees(product.price)} for ${product.name} to calculator`
-        );
-
-
-        price.textContent =
-            formatRupees(
-                product.price
-            );
-
-        price.addEventListener("click", function () {
-            sendPriceToCalculator(product.price);
-        });
+        const workTimeLabel = getWorkTimeLabel(product.price);
+        workTime.className = "wishlist-card-work-time";
+        workTime.dataset.price = String(product.price);
+        workTime.textContent = workTimeLabel;
+        workTime.hidden = workTimeLabel === "";
 
 
         // ----------------------------------
@@ -1696,9 +1776,14 @@ function renderWishlist() {
         );
 
 
+        priceWrap.append(
+            price,
+            workTime
+        );
+
         card.append(
             details,
-            price,
+            priceWrap,
             categorySelect,
             link,
             actions
@@ -1708,6 +1793,53 @@ function renderWishlist() {
         wishlistItems.append(
             card
         );
+    }
+}
+
+
+function createCardPriceElement(product) {
+    if (isFeatureEnabled("calculator")) {
+        const priceButton = document.createElement("button");
+        priceButton.type = "button";
+        priceButton.className = "wishlist-card-price";
+        priceButton.title = "Add to calculator";
+        priceButton.setAttribute(
+            "aria-label",
+            `Add ${formatRupees(product.price)} for ${product.name} to calculator`
+        );
+        priceButton.textContent = formatRupees(product.price);
+        priceButton.addEventListener("click", function () {
+            sendPriceToCalculator(product.price);
+        });
+        return priceButton;
+    }
+
+    const priceText = document.createElement("span");
+    priceText.className = "wishlist-card-price is-static";
+    priceText.textContent = formatRupees(product.price);
+    return priceText;
+}
+
+function updateWishlistCardPrices() {
+    const wraps = wishlistItems.querySelectorAll(".wishlist-card-price-wrap");
+    for (const wrap of wraps) {
+        const product = products.find(function (item) {
+            return item.id === wrap.dataset.productId;
+        });
+        if (!product || !wrap.firstElementChild) {
+            continue;
+        }
+        wrap.replaceChild(createCardPriceElement(product), wrap.firstElementChild);
+    }
+}
+
+function updateWishlistWorkTimeLabels() {
+    const labels = wishlistItems.querySelectorAll(".wishlist-card-work-time");
+    for (const label of labels) {
+        const price = Number(label.dataset.price);
+        const text = getWorkTimeLabel(price);
+        label.textContent = text;
+        label.hidden = text === "";
     }
 }
 
@@ -2812,7 +2944,16 @@ function removeProductWithUndo(productId, productName) {
 // ------------------------------------------
 
 function exportData() {
-    const state = JSON.stringify({ products: products, monthlyBudget: monthlyBudget }, null, 2);
+    const state = JSON.stringify(
+        {
+            products: products,
+            monthlyBudget: monthlyBudget,
+            monthlyIncome: monthlyIncome,
+            features: validateFeatureSettings(featureSettings)
+        },
+        null,
+        2
+    );
     const blob  = new Blob([state], { type: "application/json" });
     const url   = URL.createObjectURL(blob);
 
@@ -2892,9 +3033,16 @@ function importData(file) {
 
         // Replace current data and persist
         products = imported;
+        monthlyIncome = sanitizeMonthlyIncome(state.monthlyIncome);
+        if (state.features !== undefined) {
+            featureSettings = validateFeatureSettings(state.features);
+            saveFeatureSettings();
+            syncFeaturesMenuUI();
+        }
         renderedCardIds.clear();
         saveState();
         render();
+        applyAllFeatures();
         showAppMessage(`Imported ${imported.length} product${imported.length === 1 ? "" : "s"} successfully.`);
     });
 
@@ -3423,6 +3571,9 @@ function sendMoneyValueToCalculator(amount) {
 }
 
 function sendPriceToCalculator(price) {
+    if (!isFeatureEnabled("calculator")) {
+        return;
+    }
     sendMoneyValueToCalculator(price);
 }
 
@@ -3500,30 +3651,44 @@ function updateAppMessagePlacement() {
         return;
     }
 
-    appMessage.classList.remove("app-message-top", "app-message-right");
+    appMessage.classList.remove("app-message-left", "app-message-top", "app-message-right");
 
-    if (!calcState.open || !calcPanel || calcPanel.hidden || isCalcPhoneViewport()) {
+    if (isCalcPhoneViewport()) {
         return;
     }
 
-    const calcRect = calcPanel.getBoundingClientRect();
+    const activePanels = [];
+    if (calcState.open && calcPanel && !calcPanel.hidden) {
+        activePanels.push(calcPanel.getBoundingClientRect());
+    }
+    if (featuresMenu && !featuresMenu.hidden) {
+        activePanels.push(featuresMenu.getBoundingClientRect());
+    }
+
+    if (activePanels.length === 0) {
+        return;
+    }
+
     const msgWidth = Math.min(420, window.innerWidth - 40);
     const msgHeight = appMessage.offsetHeight || 52;
     const candidates = [
-        { cls: [], left: 20, top: window.innerHeight - 16 - msgHeight },
-        { cls: ["app-message-top"], left: 20, top: 90 },
-        { cls: ["app-message-top", "app-message-right"], left: window.innerWidth - 20 - msgWidth, top: 90 },
-        { cls: ["app-message-right"], left: window.innerWidth - 20 - msgWidth, top: window.innerHeight - 16 - msgHeight }
+        { cls: ["app-message-right"], left: window.innerWidth - 20 - msgWidth, top: window.innerHeight - 16 - msgHeight },
+        { cls: ["app-message-left"], left: 20, top: window.innerHeight - 16 - msgHeight },
+        { cls: ["app-message-top", "app-message-left"], left: 20, top: 90 },
+        { cls: ["app-message-top", "app-message-right"], left: window.innerWidth - 20 - msgWidth, top: 90 }
     ];
 
     for (const candidate of candidates) {
-        const overlaps =
-            candidate.left < calcRect.right + 12 &&
-            candidate.left + msgWidth > calcRect.left - 12 &&
-            candidate.top < calcRect.bottom + 12 &&
-            candidate.top + msgHeight > calcRect.top - 12;
+        const overlapsAny = activePanels.some(function (rect) {
+            return (
+                candidate.left < rect.right + 12 &&
+                candidate.left + msgWidth > rect.left - 12 &&
+                candidate.top < rect.bottom + 12 &&
+                candidate.top + msgHeight > rect.top - 12
+            );
+        });
 
-        if (!overlaps) {
+        if (!overlapsAny) {
             for (const className of candidate.cls) {
                 appMessage.classList.add(className);
             }
@@ -3556,7 +3721,7 @@ function syncCalcToggleButton() {
 }
 
 function openCalculator(focusPanel = true) {
-    if (!calcPanel) {
+    if (!calcPanel || !isFeatureEnabled("calculator")) {
         return;
     }
     clearTimeout(calcCloseTimer);
@@ -3767,23 +3932,433 @@ if (calcPanel) {
     });
 }
 
+// ------------------------------------------
+// 27c. FEATURES MENU (⋮)
+// ------------------------------------------
+
+let workHoursExtraEl = null;
+
+function applyCalculatorFeature(isOn) {
+    if (calcToggle) {
+        calcToggle.hidden = !isOn;
+    }
+
+    if (!isOn) {
+        if (calcPanel) {
+            clearTimeout(calcCloseTimer);
+            calcPanel.classList.remove("is-closing");
+            calcPanel.hidden = true;
+        }
+        document.body.classList.remove("calc-open", "calc-minimized");
+        updateAppMessagePlacement();
+    } else {
+        syncCalcToggleButton();
+        if (calcState.open) {
+            openCalculator(false);
+        }
+    }
+
+    updateWishlistCardPrices();
+}
+
+function applyWorkHoursFeature(isOn) {
+    if (workHoursExtraEl) {
+        workHoursExtraEl.hidden = !isOn;
+    }
+    updateWishlistWorkTimeLabels();
+    updateAppMessagePlacement();
+}
+
+function applyPlannerTabFeature(isOn) {
+    const plannerTab = document.querySelector('.view-tab[data-view="planner"]');
+    const plannerView = document.querySelector("#planner-view");
+
+    if (plannerTab) {
+        plannerTab.hidden = !isOn;
+    }
+
+    if (!isOn && plannerView && !plannerView.hidden) {
+        showView("dashboard");
+    }
+}
+
+// How to add a feature:
+// 1. Add an object { id, label, description, defaultOn, onChange(isOn) } to featureList.
+// 2. Put the show/hide DOM updates inside onChange(isOn).
+const featureList = [
+    {
+        id: "calculator",
+        label: "Calculator",
+        description: "Quick math panel and clickable card prices.",
+        defaultOn: true,
+        onChange: applyCalculatorFeature
+    },
+    {
+        id: "work-hours",
+        label: "Cost in work hours",
+        description: "Show card prices in work hours using your monthly income.",
+        defaultOn: false,
+        onChange: applyWorkHoursFeature
+    },
+    {
+        id: "planner-tab",
+        label: "Planner tab",
+        description: "Show the Planner tab in the top navigation bar.",
+        defaultOn: true,
+        onChange: applyPlannerTabFeature
+    }
+];
+
+function validateFeatureSettings(raw) {
+    const validated = {};
+    const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+
+    for (const feature of featureList) {
+        validated[feature.id] =
+            typeof source[feature.id] === "boolean"
+                ? source[feature.id]
+                : feature.defaultOn;
+    }
+
+    return validated;
+}
+
+function isFeatureEnabled(featureId) {
+    if (Object.prototype.hasOwnProperty.call(featureSettings, featureId)) {
+        return featureSettings[featureId] === true;
+    }
+    const found = featureList.find(function (feature) {
+        return feature.id === featureId;
+    });
+    return found ? found.defaultOn : false;
+}
+
+function saveFeatureSettings() {
+    try {
+        localStorage.setItem(
+            featuresStorageKey,
+            JSON.stringify(validateFeatureSettings(featureSettings))
+        );
+    } catch (error) {
+        console.error("Unable to save feature settings:", error);
+        showAppMessage("Your feature settings could not be saved in browser storage.");
+    }
+}
+
+function readFeatureSettings() {
+    try {
+        const raw = localStorage.getItem(featuresStorageKey);
+        if (!raw) {
+            featureSettings = validateFeatureSettings({});
+            return;
+        }
+        featureSettings = validateFeatureSettings(JSON.parse(raw));
+    } catch (error) {
+        console.error("Unable to load feature settings:", error);
+        featureSettings = validateFeatureSettings({});
+        showAppMessage("Your feature settings could not be loaded from browser storage.");
+    }
+}
+
+function buildIncomeFormElement() {
+    const form = document.createElement("form");
+    form.id = "income-form";
+    form.className = "feature-income-form";
+    form.noValidate = true;
+
+    const label = document.createElement("label");
+    label.htmlFor = "monthly-income";
+    label.textContent = "Monthly income ";
+
+    const optional = document.createElement("span");
+    optional.className = "optional-label";
+    optional.textContent = "Optional";
+    label.append(optional);
+
+    const hint = document.createElement("p");
+    hint.id = "income-hint";
+    hint.className = "feature-income-hint";
+    hint.textContent = "Used to show prices in hours of work. Stays in your browser.";
+
+    const wrap = document.createElement("div");
+    wrap.className = "budget-input-wrap";
+
+    const symbol = document.createElement("span");
+    symbol.setAttribute("aria-hidden", "true");
+    symbol.textContent = "₹";
+
+    const input = document.createElement("input");
+    input.type = "number";
+    input.id = "monthly-income";
+    input.min = "0";
+    input.step = "1";
+    input.placeholder = "Not set";
+    input.setAttribute("aria-describedby", "income-hint");
+
+    const submit = document.createElement("button");
+    submit.className = "secondary-button";
+    submit.type = "submit";
+    submit.textContent = "Save";
+
+    wrap.append(symbol, input, submit);
+    form.append(label, hint, wrap);
+
+    incomeForm = form;
+    monthlyIncomeInput = input;
+
+    form.addEventListener("submit", function (event) {
+        event.preventDefault();
+
+        if (monthlyIncomeInput.validity.badInput) {
+            showAppMessage(
+                "Enter a valid monthly income of 0 or more, or leave it blank to clear."
+            );
+            monthlyIncomeInput.focus();
+            return;
+        }
+
+        const rawIncome = monthlyIncomeInput.value.trim();
+
+        if (rawIncome === "") {
+            monthlyIncome = 0;
+            saveState();
+            renderDashboard();
+            updateWishlistWorkTimeLabels();
+            showAppMessage("Monthly income cleared.");
+            return;
+        }
+
+        const newIncome = Number(rawIncome);
+
+        if (!Number.isFinite(newIncome) || newIncome < 0) {
+            showAppMessage(
+                "Enter a valid monthly income of 0 or more, or leave it blank to clear."
+            );
+            monthlyIncomeInput.focus();
+            return;
+        }
+
+        monthlyIncome = newIncome;
+        saveState();
+        renderDashboard();
+        updateWishlistWorkTimeLabels();
+
+        showAppMessage(
+            newIncome === 0
+                ? "Monthly income cleared."
+                : `Monthly income saved (${formatRupees(newIncome)}).`
+        );
+    });
+
+    return form;
+}
+
+function buildFeaturesMenu() {
+    if (!featuresMenuList) {
+        return;
+    }
+
+    featuresMenuList.textContent = "";
+    workHoursExtraEl = null;
+
+    for (const feature of featureList) {
+        const row = document.createElement("div");
+        row.className = "feature-row";
+
+        const head = document.createElement("div");
+        head.className = "feature-row-head";
+
+        const copy = document.createElement("div");
+        copy.className = "feature-row-copy";
+
+        const inputId = `feature-switch-${feature.id}`;
+        const label = document.createElement("label");
+        label.className = "feature-row-label";
+        label.htmlFor = inputId;
+        label.textContent = feature.label;
+
+        const desc = document.createElement("p");
+        desc.className = "feature-row-description";
+        desc.textContent = feature.description;
+
+        copy.append(label, desc);
+
+        const switchLabel = document.createElement("label");
+        switchLabel.className = "feature-switch";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.id = inputId;
+        checkbox.className = "feature-switch-input";
+        checkbox.dataset.featureId = feature.id;
+        checkbox.setAttribute("role", "switch");
+        const enabled = isFeatureEnabled(feature.id);
+        checkbox.checked = enabled;
+        checkbox.setAttribute("aria-checked", String(enabled));
+        checkbox.setAttribute("aria-label", feature.label);
+
+        const track = document.createElement("span");
+        track.className = "feature-switch-track";
+        track.setAttribute("aria-hidden", "true");
+
+        const knob = document.createElement("span");
+        knob.className = "feature-switch-knob";
+        track.append(knob);
+
+        switchLabel.append(checkbox, track);
+        head.append(copy, switchLabel);
+        row.append(head);
+
+        if (feature.id === "work-hours") {
+            const extra = document.createElement("div");
+            extra.className = "feature-extra";
+            extra.hidden = !enabled;
+            extra.append(buildIncomeFormElement());
+            workHoursExtraEl = extra;
+            row.append(extra);
+        }
+
+        checkbox.addEventListener("change", function () {
+            const isOn = checkbox.checked;
+            featureSettings[feature.id] = isOn;
+            checkbox.setAttribute("aria-checked", String(isOn));
+            saveFeatureSettings();
+            feature.onChange(isOn);
+        });
+
+        featuresMenuList.append(row);
+    }
+}
+
+function syncFeaturesMenuUI() {
+    if (!featuresMenuList) {
+        return;
+    }
+    const inputs = featuresMenuList.querySelectorAll(".feature-switch-input");
+    for (const input of inputs) {
+        const enabled = isFeatureEnabled(input.dataset.featureId);
+        input.checked = enabled;
+        input.setAttribute("aria-checked", String(enabled));
+    }
+}
+
+function applyAllFeatures() {
+    for (const feature of featureList) {
+        feature.onChange(isFeatureEnabled(feature.id));
+    }
+}
+
+function positionFeaturesMenu() {
+    if (!featuresMenu || !featuresToggle || featuresMenu.hidden) {
+        return;
+    }
+
+    if (isCalcPhoneViewport()) {
+        featuresMenu.style.top = "";
+        featuresMenu.style.right = "";
+        featuresMenu.style.left = "";
+        featuresMenu.style.bottom = "";
+        return;
+    }
+
+    const rect = featuresToggle.getBoundingClientRect();
+    const rightOffset = Math.max(16, window.innerWidth - rect.right);
+    featuresMenu.style.top = `${Math.round(rect.bottom + 8)}px`;
+    featuresMenu.style.right = `${Math.round(rightOffset)}px`;
+    featuresMenu.style.left = "auto";
+    featuresMenu.style.bottom = "auto";
+}
+
+function openFeaturesMenu() {
+    if (!featuresMenu || !featuresToggle) {
+        return;
+    }
+
+    featuresMenu.hidden = false;
+    document.body.classList.add("features-menu-open");
+    featuresToggle.classList.add("is-active");
+    featuresToggle.setAttribute("aria-expanded", "true");
+    positionFeaturesMenu();
+    updateAppMessagePlacement();
+
+    const firstSwitch = featuresMenu.querySelector(".feature-switch-input");
+    if (firstSwitch) {
+        firstSwitch.focus({ preventScroll: true });
+    } else {
+        featuresMenu.focus({ preventScroll: true });
+    }
+}
+
+function closeFeaturesMenu(restoreFocus = false) {
+    if (!featuresMenu || !featuresToggle || featuresMenu.hidden) {
+        return;
+    }
+
+    featuresMenu.hidden = true;
+    document.body.classList.remove("features-menu-open");
+    featuresToggle.classList.remove("is-active");
+    featuresToggle.setAttribute("aria-expanded", "false");
+    updateAppMessagePlacement();
+
+    if (restoreFocus) {
+        featuresToggle.focus();
+    }
+}
+
+if (featuresToggle && featuresMenu) {
+    featuresToggle.addEventListener("click", function () {
+        if (featuresMenu.hidden) {
+            openFeaturesMenu();
+        } else {
+            closeFeaturesMenu(true);
+        }
+    });
+
+    if (featuresMenuClose) {
+        featuresMenuClose.addEventListener("click", function () {
+            closeFeaturesMenu(true);
+        });
+    }
+
+    document.addEventListener("click", function (event) {
+        if (featuresMenu.hidden) {
+            return;
+        }
+        if (featuresMenu.contains(event.target) || featuresToggle.contains(event.target)) {
+            return;
+        }
+        const clickedInteractive = Boolean(
+            event.target.closest("button, a, input, select, textarea, [tabindex]")
+        );
+        closeFeaturesMenu(!clickedInteractive);
+    });
+
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && !featuresMenu.hidden) {
+            event.preventDefault();
+            closeFeaturesMenu(true);
+        }
+    });
+}
+
 window.addEventListener("resize", function () {
-    if (calcState.open) {
+    if (calcState.open && isFeatureEnabled("calculator")) {
         syncCalcMinimizedState();
         applyCalcPosition();
-        updateAppMessagePlacement();
     }
+    if (featuresMenu && !featuresMenu.hidden) {
+        positionFeaturesMenu();
+    }
+    updateAppMessagePlacement();
 });
 
 loadTheme();
+readFeatureSettings();
+buildFeaturesMenu();
 readSavedState();
 readCalcState();
 
 render();
 renderCalcHistory();
 renderCalcDisplay();
-if (calcState.open) {
-    openCalculator(false);
-} else {
-    syncCalcToggleButton();
-}
+applyAllFeatures();
