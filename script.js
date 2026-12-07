@@ -49,6 +49,20 @@ const statusFilter = document.querySelector("#wishlist-status-filter");
 const sortSelect = document.querySelector("#wishlist-sort");
 
 const resultCount = document.querySelector("#wishlist-result-count");
+const wishlistViewListBtn = document.querySelector("#wishlist-view-list");
+const wishlistViewMapBtn = document.querySelector("#wishlist-view-map");
+const wishlistMapPurchasedLabel = document.querySelector("#wishlist-map-purchased-label");
+const wishlistMapShowPurchased = document.querySelector("#wishlist-map-show-purchased");
+const wishlistMapWrap = document.querySelector("#wishlist-map-wrap");
+const wishlistGroupControls = document.querySelector("#wishlist-group-controls");
+const wishlistGroupToggle = document.querySelector("#wishlist-group-toggle");
+const wishlistCollapseAllBtn = document.querySelector("#wishlist-collapse-all");
+const wishlistExpandAllBtn = document.querySelector("#wishlist-expand-all");
+const mapToggle = document.querySelector("#map-toggle");
+const mapView = document.querySelector("#map-view");
+const mapPageShowPurchased = document.querySelector("#map-page-show-purchased");
+const mapPageResultCount = document.querySelector("#map-page-result-count");
+const mapPageWrap = document.querySelector("#map-page-wrap");
 
 const viewTabs = document.querySelectorAll(".view-tab");
 const pageViews = document.querySelectorAll(".page-view");
@@ -128,6 +142,41 @@ let featureSettings = {};
 // Cards only get the fade-up animation the very first time they appear.
 const renderedCardIds = new Set();
 const renderedPlannerKeys = new Set();
+
+const MAP_ITEM_NAME_LIMIT = 24;
+let activeViewName = "dashboard";
+let wishlistViewMode = "list";
+let mapShowPurchased = false;
+const collapsedMapCategories = new Set();
+let shouldAnimateMapOpen = false;
+let lastToggledMapCategory = "";
+let pendingMapFocusCategory = "";
+let listGroupedByCategory = false;
+const collapsedListCategories = new Set();
+let animatingListGroupKey = "";
+let pendingListFocusCategory = "";
+
+function getSafeHttpUrl(rawUrl) {
+    if (typeof rawUrl !== "string") {
+        return "";
+    }
+
+    const trimmed = rawUrl.trim();
+    if (trimmed === "") {
+        return "";
+    }
+
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            return parsed.href;
+        }
+    } catch {
+        return "";
+    }
+
+    return "";
+}
 
 
 // ------------------------------------------
@@ -686,6 +735,9 @@ function showView(viewName) {
         viewName = "dashboard";
     }
 
+    const previousView = activeViewName;
+    activeViewName = viewName;
+
     for (const tab of viewTabs) {
 
         const isActive =
@@ -708,6 +760,17 @@ function showView(viewName) {
         }
     }
 
+    if (mapToggle) {
+        const isMapTab = viewName === "map";
+        mapToggle.classList.toggle("is-active", isMapTab);
+        mapToggle.setAttribute("aria-pressed", String(isMapTab));
+        if (isMapTab) {
+            mapToggle.setAttribute("aria-current", "page");
+        } else {
+            mapToggle.removeAttribute("aria-current");
+        }
+    }
+
 
     for (const view of pageViews) {
 
@@ -717,6 +780,11 @@ function showView(viewName) {
 
     if (viewName === "planner") {
         renderPlanner();
+    } else if (viewName === "map") {
+        if (previousView !== "map") {
+            shouldAnimateMapOpen = true;
+        }
+        renderMapPage();
     }
 }
 
@@ -1525,7 +1593,120 @@ function getVisibleProducts() {
 // 17. RENDER WISHLIST
 // ------------------------------------------
 
+function groupProductsByCategory(productList) {
+    const grouped = new Map();
+
+    for (const product of productList) {
+        const rawCat = typeof product.category === "string"
+            ? product.category.trim()
+            : "";
+        const key = rawCat === "" ? "uncategorized" : rawCat;
+        const label = key === "uncategorized"
+            ? "Uncategorized"
+            : getCategoryLabel(key);
+        if (!grouped.has(key)) {
+            grouped.set(key, {
+                key: key,
+                label: label,
+                items: []
+            });
+        }
+        grouped.get(key).items.push(product);
+    }
+
+    const orderedGroups = [];
+    for (const category of categories) {
+        if (grouped.has(category.value)) {
+            orderedGroups.push(grouped.get(category.value));
+            grouped.delete(category.value);
+        }
+    }
+    for (const remainingGroup of grouped.values()) {
+        orderedGroups.push(remainingGroup);
+    }
+
+    return orderedGroups;
+}
+
+
+function createGroupChevronSvg() {
+    const chevron = createSvgElement("svg", {
+        class: "wishlist-group-chevron",
+        width: "16",
+        height: "16",
+        viewBox: "0 0 16 16",
+        "aria-hidden": "true"
+    });
+    chevron.append(
+        createSvgElement("path", {
+            d: "M4 6l4 4 4-4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.8",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round"
+        })
+    );
+    return chevron;
+}
+
+
+function syncWishlistViewControls() {
+    const isMap = wishlistViewMode === "map";
+
+    if (wishlistViewListBtn) {
+        wishlistViewListBtn.classList.toggle("is-active", !isMap);
+        wishlistViewListBtn.setAttribute("aria-pressed", String(!isMap));
+    }
+
+    if (wishlistViewMapBtn) {
+        wishlistViewMapBtn.classList.toggle("is-active", isMap);
+        wishlistViewMapBtn.setAttribute("aria-pressed", String(isMap));
+    }
+
+    if (wishlistGroupControls) {
+        wishlistGroupControls.hidden = isMap;
+    }
+
+    if (wishlistGroupToggle) {
+        wishlistGroupToggle.classList.toggle("is-active", listGroupedByCategory);
+        wishlistGroupToggle.setAttribute("aria-pressed", String(listGroupedByCategory));
+    }
+
+    if (wishlistCollapseAllBtn) {
+        wishlistCollapseAllBtn.hidden = isMap || !listGroupedByCategory;
+    }
+
+    if (wishlistExpandAllBtn) {
+        wishlistExpandAllBtn.hidden = isMap || !listGroupedByCategory;
+    }
+
+    if (wishlistMapPurchasedLabel) {
+        wishlistMapPurchasedLabel.hidden = !isMap;
+    }
+
+    if (wishlistMapShowPurchased) {
+        wishlistMapShowPurchased.checked = mapShowPurchased;
+    }
+
+    if (wishlistItems) {
+        wishlistItems.hidden = isMap;
+    }
+
+    if (wishlistMapWrap) {
+        wishlistMapWrap.hidden = !isMap;
+    }
+}
+
+
 function renderWishlist() {
+
+    syncWishlistViewControls();
+
+    if (wishlistViewMode === "map") {
+        renderWishlistMap();
+        return;
+    }
 
     wishlistItems.textContent = "";
 
@@ -1566,14 +1747,100 @@ function renderWishlist() {
     }
 
 
-    // --------------------------------------
-    // CREATE EACH PRODUCT CARD
-    // --------------------------------------
-
-    // Calculate remaining budget once for the whole render pass
     const remainingBudget = getRemainingBudget();
+    const expandAnimKey = animatingListGroupKey;
+    animatingListGroupKey = "";
+    const focusGroupKey = pendingListFocusCategory;
+    pendingListFocusCategory = "";
 
-    for (const product of visibleProducts) {
+    if (!listGroupedByCategory) {
+        for (const product of visibleProducts) {
+            wishlistItems.append(
+                createWishlistCardElement(product, remainingBudget)
+            );
+        }
+        return;
+    }
+
+    const groups = groupProductsByCategory(visibleProducts);
+    const isSearchActive = searchInput.value.trim() !== "";
+
+    for (const group of groups) {
+        const isCollapsed =
+            !isSearchActive &&
+            collapsedListCategories.has(group.key);
+        const safeKey = group.key.replace(/[^a-z0-9_-]/gi, "-");
+        const panelId = `wishlist-group-panel-${safeKey}`;
+
+        const section = document.createElement("section");
+        section.className =
+            `wishlist-category-group${isCollapsed ? " is-collapsed" : ""}`;
+        section.dataset.categoryKey = group.key;
+
+        const headerBtn = document.createElement("button");
+        headerBtn.type = "button";
+        headerBtn.className = "wishlist-group-header";
+        headerBtn.dataset.categoryKey = group.key;
+        headerBtn.setAttribute("aria-expanded", String(!isCollapsed));
+        headerBtn.setAttribute("aria-controls", panelId);
+
+        const titleWrap = document.createElement("span");
+        titleWrap.className = "wishlist-group-title-wrap";
+
+        const labelEl = document.createElement("span");
+        labelEl.className = "wishlist-group-name";
+        labelEl.textContent = group.label;
+
+        const countEl = document.createElement("span");
+        countEl.className = "wishlist-group-count";
+        countEl.textContent = `(${group.items.length})`;
+
+        titleWrap.append(labelEl, countEl);
+        headerBtn.append(titleWrap, createGroupChevronSvg());
+
+        headerBtn.addEventListener("click", function () {
+            if (isSearchActive) {
+                collapsedListCategories.add(group.key);
+            } else if (collapsedListCategories.has(group.key)) {
+                collapsedListCategories.delete(group.key);
+                animatingListGroupKey = group.key;
+            } else {
+                collapsedListCategories.add(group.key);
+            }
+            pendingListFocusCategory = group.key;
+            renderWishlist();
+        });
+
+        const panel = document.createElement("div");
+        panel.id = panelId;
+        panel.className =
+            `wishlist-group-panel${!isCollapsed && expandAnimKey === group.key ? " is-expanding" : ""}`;
+        panel.hidden = isCollapsed;
+
+        if (!isCollapsed) {
+            for (const product of group.items) {
+                panel.append(
+                    createWishlistCardElement(product, remainingBudget)
+                );
+            }
+        }
+
+        section.append(headerBtn, panel);
+        wishlistItems.append(section);
+    }
+
+    if (focusGroupKey !== "") {
+        for (const header of wishlistItems.querySelectorAll(".wishlist-group-header")) {
+            if (header.dataset.categoryKey === focusGroupKey) {
+                header.focus({ preventScroll: true });
+                break;
+            }
+        }
+    }
+}
+
+
+function createWishlistCardElement(product, remainingBudget) {
 
         const card =
             document.createElement("article");
@@ -1619,10 +1886,6 @@ function renderWishlist() {
 
         const categorySelect =
             document.createElement("select");
-
-
-        const link =
-            document.createElement("a");
 
 
         const purchaseButton =
@@ -1889,20 +2152,40 @@ function renderWishlist() {
         // PRODUCT LINK
         // ----------------------------------
 
-        link.href =
-            product.url;
+        const safeUrl =
+            getSafeHttpUrl(product.url);
 
+        let linkElement;
 
-        link.textContent =
-            "View product";
+        if (safeUrl) {
+            const link =
+                document.createElement("a");
 
+            link.href =
+                safeUrl;
 
-        link.target =
-            "_blank";
+            link.textContent =
+                "View product";
 
+            link.target =
+                "_blank";
 
-        link.rel =
-            "noopener noreferrer";
+            link.rel =
+                "noopener noreferrer";
+
+            linkElement = link;
+        } else {
+            const noLink =
+                document.createElement("span");
+
+            noLink.className =
+                "wishlist-card-no-link";
+
+            noLink.textContent =
+                "No link";
+
+            linkElement = noLink;
+        }
 
 
         // ----------------------------------
@@ -2014,15 +2297,585 @@ function renderWishlist() {
             details,
             priceWrap,
             categorySelect,
-            link,
+            linkElement,
             actions
         );
 
+        return card;
+}
 
-        wishlistItems.append(
-            card
-        );
+
+function createMapIconSvg() {
+    const mapSvg = createSvgElement("svg", {
+        width: "18",
+        height: "18",
+        viewBox: "0 0 20 20",
+        "aria-hidden": "true"
+    });
+    mapSvg.append(
+        createSvgElement("circle", {
+            cx: "5.5",
+            cy: "5",
+            r: "2.2",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.7"
+        }),
+        createSvgElement("circle", {
+            cx: "14.5",
+            cy: "5",
+            r: "2.2",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.7"
+        }),
+        createSvgElement("circle", {
+            cx: "10",
+            cy: "15",
+            r: "2.2",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.7"
+        }),
+        createSvgElement("path", {
+            d: "M5.5 7.2V8.4A1.6 1.6 0 0 0 7.1 10H12.9A1.6 1.6 0 0 0 14.5 8.4V7.2",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.7",
+            "stroke-linecap": "round"
+        }),
+        createSvgElement("line", {
+            x1: "10",
+            y1: "10",
+            x2: "10",
+            y2: "12.8",
+            stroke: "currentColor",
+            "stroke-width": "1.7",
+            "stroke-linecap": "round"
+        })
+    );
+    return mapSvg;
+}
+
+function initWishlistViewIcons() {
+    if (wishlistViewListBtn) {
+        const listSvg = createSvgElement("svg", {
+            width: "18",
+            height: "18",
+            viewBox: "0 0 20 20",
+            "aria-hidden": "true"
+        });
+        for (const y of [5, 10, 15]) {
+            listSvg.append(
+                createSvgElement("circle", {
+                    cx: "3.5",
+                    cy: String(y),
+                    r: "1.4",
+                    fill: "currentColor"
+                }),
+                createSvgElement("line", {
+                    x1: "7",
+                    y1: String(y),
+                    x2: "17",
+                    y2: String(y),
+                    stroke: "currentColor",
+                    "stroke-width": "1.8",
+                    "stroke-linecap": "round"
+                })
+            );
+        }
+        wishlistViewListBtn.textContent = "";
+        wishlistViewListBtn.append(listSvg);
     }
+
+    if (wishlistViewMapBtn) {
+        wishlistViewMapBtn.textContent = "";
+        wishlistViewMapBtn.append(createMapIconSvg());
+    }
+
+    if (mapToggle) {
+        mapToggle.textContent = "";
+        mapToggle.append(createMapIconSvg());
+    }
+}
+
+
+function truncateMapItemName(name) {
+    if (name.length <= MAP_ITEM_NAME_LIMIT) {
+        return name;
+    }
+    return name.slice(0, MAP_ITEM_NAME_LIMIT - 3).trimEnd() + "...";
+}
+
+
+function renderMapTreeInto(container, countEl, baseProducts, onToggleRender) {
+    if (!container) {
+        return;
+    }
+
+    const animateOpen = shouldAnimateMapOpen;
+    shouldAnimateMapOpen = false;
+    const fadedCategoryKey = lastToggledMapCategory;
+    lastToggledMapCategory = "";
+    const restoreFocusCatKey = pendingMapFocusCategory;
+    pendingMapFocusCategory = "";
+
+    const mapProducts = mapShowPurchased
+        ? baseProducts
+        : baseProducts.filter(function (product) {
+            return !product.purchased;
+        });
+
+    if (countEl) {
+        countEl.textContent =
+            `${mapProducts.length} ${
+                mapProducts.length === 1
+                    ? "item"
+                    : "items"
+            }`;
+    }
+
+    container.textContent = "";
+
+    if (mapProducts.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "Add items to see your map";
+        container.append(empty);
+        return;
+    }
+
+    const orderedGroups = groupProductsByCategory(mapProducts);
+
+    const rootX = 24;
+    const rootY = 20;
+    const rootW = 148;
+    const rootH = 38;
+    const trunkX = rootX + 24;
+    const trunkTopY = rootY + rootH;
+
+    const catX = trunkX + 34;
+    const catW = 228;
+    const catH = 38;
+    const branchX = catX + catW + 26;
+    const itemX = branchX + 26;
+    const itemW = 400;
+    const itemH = 44;
+    const itemGap = 12;
+    const blockGap = 20;
+
+    let cursorY = rootY + rootH + 28;
+    let hasAnyExpandedItems = false;
+    const layoutGroups = [];
+
+    for (let catIndex = 0; catIndex < orderedGroups.length; catIndex += 1) {
+        const group = orderedGroups[catIndex];
+        const isCollapsed = collapsedMapCategories.has(group.key);
+        const rowCount = isCollapsed ? 1 : Math.max(1, group.items.length);
+        const blockHeight = rowCount * itemH + (rowCount - 1) * itemGap;
+        const catCenterY = cursorY + blockHeight / 2;
+        const catY = catCenterY - catH / 2;
+
+        if (!isCollapsed && group.items.length > 0) {
+            hasAnyExpandedItems = true;
+        }
+
+        const itemLayouts = isCollapsed
+            ? []
+            : group.items.map(function (product, idx) {
+                const y = cursorY + idx * (itemH + itemGap);
+                return {
+                    product: product,
+                    y: y,
+                    centerY: y + itemH / 2
+                };
+            });
+
+        layoutGroups.push({
+            index: catIndex,
+            key: group.key,
+            label: group.label,
+            count: group.items.length,
+            isCollapsed: isCollapsed,
+            catY: catY,
+            catCenterY: catCenterY,
+            items: itemLayouts
+        });
+
+        cursorY += blockHeight + blockGap;
+    }
+
+    const lastCatCenterY = layoutGroups[layoutGroups.length - 1].catCenterY;
+    const totalHeight = cursorY + 8;
+    const totalWidth = hasAnyExpandedItems
+        ? itemX + itemW + 24
+        : catX + catW + 32;
+
+    const svg = createSvgElement("svg", {
+        class: `wishlist-map-svg${animateOpen ? " is-opening" : ""}`,
+        width: String(totalWidth),
+        height: String(totalHeight),
+        viewBox: `0 0 ${totalWidth} ${totalHeight}`,
+        role: "img",
+        "aria-label": "Wishlist map grouped by category"
+    });
+
+    const mapTitle = createSvgElement("title");
+    mapTitle.textContent = "Wishlist map grouped by category";
+    svg.append(mapTitle);
+
+    const trunkLine = createSvgElement("line", {
+        class: "map-trunk-line",
+        x1: String(trunkX),
+        y1: String(trunkTopY),
+        x2: String(trunkX),
+        y2: String(lastCatCenterY),
+        pathLength: "1"
+    });
+    svg.append(trunkLine);
+
+    const rootGroup = createSvgElement("g", {
+        class: "map-root-node"
+    });
+    const rootBox = createSvgElement("rect", {
+        class: "map-root-box",
+        x: String(rootX),
+        y: String(rootY),
+        width: String(rootW),
+        height: String(rootH),
+        rx: "10"
+    });
+    const rootLabel = createSvgElement("text", {
+        class: "map-root-label",
+        x: String(rootX + rootW / 2),
+        y: String(rootY + rootH / 2),
+        "text-anchor": "middle",
+        "dominant-baseline": "central"
+    });
+    rootLabel.textContent = "My Wishlist";
+    rootGroup.append(rootBox, rootLabel);
+    svg.append(rootGroup);
+
+    let itemAnimationSeq = 0;
+
+    for (const layout of layoutGroups) {
+        const toneClass = `map-cat-tone-${layout.index % 2}`;
+        const catGroup = createSvgElement("g", {
+            class: `map-cat-group ${toneClass}`
+        });
+        if (animateOpen) {
+            catGroup.style.setProperty(
+                "--map-cat-delay",
+                `${160 + Math.min(layout.index, 6) * 40}ms`
+            );
+        }
+
+        const catBranch = createSvgElement("line", {
+            class: "map-cat-branch",
+            x1: String(trunkX),
+            y1: String(layout.catCenterY),
+            x2: String(catX),
+            y2: String(layout.catCenterY)
+        });
+
+        const catNode = createSvgElement("g", {
+            class: `map-cat-node${layout.isCollapsed ? " is-collapsed" : ""}`,
+            role: "button",
+            tabindex: "0",
+            "aria-expanded": String(!layout.isCollapsed),
+            "aria-label": `${layout.label}, ${layout.count} ${layout.count === 1 ? "item" : "items"}`,
+            "data-category-key": layout.key
+        });
+
+        const catBox = createSvgElement("rect", {
+            class: "map-cat-box",
+            x: String(catX),
+            y: String(layout.catY),
+            width: String(catW),
+            height: String(catH),
+            rx: "9"
+        });
+        const catText = createSvgElement("text", {
+            class: "map-cat-label",
+            x: String(catX + 14),
+            y: String(layout.catCenterY),
+            "dominant-baseline": "central"
+        });
+        catText.textContent =
+            `${layout.isCollapsed ? "+ " : ""}${layout.label} (${layout.count})`;
+
+        const toggleMapCategory = function () {
+            if (collapsedMapCategories.has(layout.key)) {
+                collapsedMapCategories.delete(layout.key);
+                lastToggledMapCategory = layout.key;
+            } else {
+                collapsedMapCategories.add(layout.key);
+            }
+            pendingMapFocusCategory = layout.key;
+            onToggleRender();
+        };
+
+        catNode.addEventListener("click", toggleMapCategory);
+        catNode.addEventListener("keydown", function (event) {
+            if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggleMapCategory();
+            }
+        });
+
+        catNode.append(catBox, catText);
+        catGroup.append(catBranch, catNode);
+        svg.append(catGroup);
+
+        if (layout.isCollapsed || layout.items.length === 0) {
+            continue;
+        }
+
+        const isCategoryFade = !animateOpen && fadedCategoryKey === layout.key;
+        const itemsWrap = createSvgElement("g", {
+            class: `map-cat-items ${toneClass}${isCategoryFade ? " is-map-fade" : ""}`
+        });
+
+        const firstItemCenterY = layout.items[0].centerY;
+        const lastItemCenterY = layout.items[layout.items.length - 1].centerY;
+        const firstConnectorEndX = layout.items.length === 1 ? itemX : branchX;
+
+        const stubLine = createSvgElement("line", {
+            class: `map-dotted-line${animateOpen ? " map-item-animate" : ""}`,
+            x1: String(catX + catW),
+            y1: String(layout.catCenterY),
+            x2: String(firstConnectorEndX),
+            y2: String(layout.catCenterY)
+        });
+        if (animateOpen) {
+            stubLine.style.setProperty(
+                "--map-item-delay",
+                `${280 + Math.min(itemAnimationSeq, 10) * 28}ms`
+            );
+        }
+        itemsWrap.append(stubLine);
+
+        if (layout.items.length > 1) {
+            const spineLine = createSvgElement("line", {
+                class: `map-dotted-line${animateOpen ? " map-item-animate" : ""}`,
+                x1: String(branchX),
+                y1: String(firstItemCenterY),
+                x2: String(branchX),
+                y2: String(lastItemCenterY)
+            });
+            if (animateOpen) {
+                spineLine.style.setProperty(
+                    "--map-item-delay",
+                    `${280 + Math.min(itemAnimationSeq, 10) * 28}ms`
+                );
+            }
+            itemsWrap.append(spineLine);
+        }
+
+        for (const itemLayout of layout.items) {
+            const product = itemLayout.product;
+            const safeUrl = getSafeHttpUrl(product.url);
+            const itemDelay = `${280 + Math.min(itemAnimationSeq, 10) * 28}ms`;
+            itemAnimationSeq += 1;
+
+            if (layout.items.length > 1) {
+                const branchLine = createSvgElement("line", {
+                    class: `map-dotted-line${animateOpen ? " map-item-animate" : ""}`,
+                    x1: String(branchX),
+                    y1: String(itemLayout.centerY),
+                    x2: String(itemX),
+                    y2: String(itemLayout.centerY)
+                });
+                if (animateOpen) {
+                    branchLine.style.setProperty("--map-item-delay", itemDelay);
+                }
+                itemsWrap.append(branchLine);
+            }
+
+            let nodeEl;
+            if (safeUrl) {
+                nodeEl = createSvgElement("a", {
+                    href: safeUrl,
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    class: `map-item-link${product.purchased ? " is-purchased" : ""}${animateOpen ? " map-item-animate" : ""}`
+                });
+            } else {
+                nodeEl = createSvgElement("g", {
+                    class: `map-item-node is-no-link${product.purchased ? " is-purchased" : ""}${animateOpen ? " map-item-animate" : ""}`
+                });
+            }
+
+            if (animateOpen) {
+                nodeEl.style.setProperty("--map-item-delay", itemDelay);
+            }
+
+            const itemTitle = createSvgElement("title");
+            itemTitle.textContent = product.name;
+
+            const itemBox = createSvgElement("rect", {
+                class: "map-item-box",
+                x: String(itemX),
+                y: String(itemLayout.y),
+                width: String(itemW),
+                height: String(itemH),
+                rx: "8"
+            });
+
+            const itemName = createSvgElement("text", {
+                class: "map-item-name",
+                x: String(itemX + 12),
+                y: String(itemLayout.centerY),
+                "dominant-baseline": "central"
+            });
+            itemName.textContent = truncateMapItemName(product.name);
+
+            nodeEl.append(itemTitle, itemBox, itemName);
+
+            const priceStr = formatRupees(product.price);
+
+            if (safeUrl) {
+                const priceEl = createSvgElement("text", {
+                    class: "map-item-price",
+                    x: String(itemX + itemW - 32),
+                    y: String(product.purchased ? itemLayout.centerY - 8 : itemLayout.centerY),
+                    "text-anchor": "end",
+                    "dominant-baseline": "central"
+                });
+                priceEl.textContent = priceStr;
+                nodeEl.append(priceEl);
+
+                if (product.purchased) {
+                    const boughtEl = createSvgElement("text", {
+                        class: "map-item-meta",
+                        x: String(itemX + itemW - 32),
+                        y: String(itemLayout.centerY + 9),
+                        "text-anchor": "end",
+                        "dominant-baseline": "central"
+                    });
+                    boughtEl.textContent = "Bought";
+                    nodeEl.append(boughtEl);
+                }
+
+                const iconX = itemX + itemW - 22;
+                const iconY = itemLayout.centerY - 6;
+                const extIcon = createSvgElement("g", {
+                    class: "map-item-ext-icon",
+                    transform: `translate(${iconX}, ${iconY})`,
+                    "aria-hidden": "true"
+                });
+                extIcon.append(
+                    createSvgElement("path", {
+                        d: "M7 2H3C2.45 2 2 2.45 2 3V9C2 9.55 2.45 10 3 10H9C9.55 10 10 9.55 10 9V5"
+                    }),
+                    createSvgElement("path", {
+                        d: "M6.5 5.5L10.5 1.5"
+                    }),
+                    createSvgElement("path", {
+                        d: "M7.5 1.5H10.5V4.5"
+                    })
+                );
+                nodeEl.append(extIcon);
+            } else {
+                if (product.purchased) {
+                    const priceEl = createSvgElement("text", {
+                        class: "map-item-price",
+                        x: String(itemX + itemW - 12),
+                        y: String(itemLayout.centerY - 8),
+                        "text-anchor": "end",
+                        "dominant-baseline": "central"
+                    });
+                    priceEl.textContent = priceStr;
+
+                    const metaEl = createSvgElement("text", {
+                        class: "map-item-meta",
+                        x: String(itemX + itemW - 12),
+                        y: String(itemLayout.centerY + 9),
+                        "text-anchor": "end",
+                        "dominant-baseline": "central"
+                    });
+                    metaEl.textContent = "Bought · No link";
+
+                    nodeEl.append(priceEl, metaEl);
+                } else {
+                    const noLinkEl = createSvgElement("text", {
+                        class: "map-item-meta",
+                        x: String(itemX + itemW - 12),
+                        y: String(itemLayout.centerY),
+                        "text-anchor": "end",
+                        "dominant-baseline": "central"
+                    });
+                    noLinkEl.textContent = "No link";
+
+                    const priceEl = createSvgElement("text", {
+                        class: "map-item-price",
+                        x: String(itemX + itemW - 64),
+                        y: String(itemLayout.centerY),
+                        "text-anchor": "end",
+                        "dominant-baseline": "central"
+                    });
+                    priceEl.textContent = priceStr;
+
+                    nodeEl.append(priceEl, noLinkEl);
+                }
+            }
+
+            itemsWrap.append(nodeEl);
+        }
+
+        svg.append(itemsWrap);
+    }
+
+    container.append(svg);
+
+    if (restoreFocusCatKey !== "") {
+        for (const catEl of container.querySelectorAll(".map-cat-node")) {
+            if (catEl.dataset.categoryKey === restoreFocusCatKey) {
+                catEl.focus({ preventScroll: true });
+                break;
+            }
+        }
+    }
+}
+
+
+function renderWishlistMap() {
+    if (!wishlistMapWrap || wishlistViewMode !== "map") {
+        return;
+    }
+
+    if (wishlistMapShowPurchased) {
+        wishlistMapShowPurchased.checked = mapShowPurchased;
+    }
+
+    renderMapTreeInto(
+        wishlistMapWrap,
+        resultCount,
+        getVisibleProducts(),
+        renderWishlistMap
+    );
+}
+
+
+function renderMapPage() {
+    if (!mapPageWrap || activeViewName !== "map") {
+        return;
+    }
+
+    if (mapPageShowPurchased) {
+        mapPageShowPurchased.checked = mapShowPurchased;
+    }
+
+    const sortedProducts = products.slice().sort(function (a, b) {
+        return b.createdAt - a.createdAt;
+    });
+
+    renderMapTreeInto(
+        mapPageWrap,
+        mapPageResultCount,
+        sortedProducts,
+        renderMapPage
+    );
 }
 
 
@@ -2050,25 +2903,43 @@ function createCardPriceElement(product) {
 }
 
 function updateWishlistCardPrices() {
-    const wraps = wishlistItems.querySelectorAll(".wishlist-card-price-wrap");
-    for (const wrap of wraps) {
-        const product = products.find(function (item) {
-            return item.id === wrap.dataset.productId;
-        });
-        if (!product || !wrap.firstElementChild) {
-            continue;
+    if (wishlistItems) {
+        const wraps = wishlistItems.querySelectorAll(".wishlist-card-price-wrap");
+        for (const wrap of wraps) {
+            const product = products.find(function (item) {
+                return item.id === wrap.dataset.productId;
+            });
+            if (!product || !wrap.firstElementChild) {
+                continue;
+            }
+            wrap.replaceChild(createCardPriceElement(product), wrap.firstElementChild);
         }
-        wrap.replaceChild(createCardPriceElement(product), wrap.firstElementChild);
+    }
+
+    if (wishlistViewMode === "map") {
+        renderWishlistMap();
+    }
+    if (activeViewName === "map") {
+        renderMapPage();
     }
 }
 
 function updateWishlistWorkTimeLabels() {
-    const labels = wishlistItems.querySelectorAll(".wishlist-card-work-time");
-    for (const label of labels) {
-        const price = Number(label.dataset.price);
-        const text = getWorkTimeLabel(price);
-        label.textContent = text;
-        label.hidden = text === "";
+    if (wishlistItems) {
+        const labels = wishlistItems.querySelectorAll(".wishlist-card-work-time");
+        for (const label of labels) {
+            const price = Number(label.dataset.price);
+            const text = getWorkTimeLabel(price);
+            label.textContent = text;
+            label.hidden = text === "";
+        }
+    }
+
+    if (wishlistViewMode === "map") {
+        renderWishlistMap();
+    }
+    if (activeViewName === "map") {
+        renderMapPage();
     }
 }
 
@@ -3187,6 +4058,8 @@ function render() {
     renderChart();
 
     renderPlanner();
+
+    renderMapPage();
 }
 
 
@@ -3270,6 +4143,12 @@ productNameInput.addEventListener(
 
 themeToggle.addEventListener("click", function () {
     applyTheme(activeTheme === "dark" ? "light" : "dark", true);
+    if (wishlistViewMode === "map") {
+        renderWishlistMap();
+    }
+    if (activeViewName === "map") {
+        renderMapPage();
+    }
 });
 
 for (const tab of viewTabs) {
@@ -3347,6 +4226,77 @@ for (
         "change",
         renderWishlist
     );
+}
+
+if (wishlistViewListBtn) {
+    wishlistViewListBtn.addEventListener("click", function () {
+        if (wishlistViewMode === "list") {
+            return;
+        }
+        wishlistViewMode = "list";
+        shouldAnimateMapOpen = false;
+        renderWishlist();
+    });
+}
+
+if (wishlistViewMapBtn) {
+    wishlistViewMapBtn.addEventListener("click", function () {
+        if (wishlistViewMode === "map") {
+            return;
+        }
+        wishlistViewMode = "map";
+        shouldAnimateMapOpen = true;
+        renderWishlist();
+    });
+}
+
+if (wishlistMapShowPurchased) {
+    wishlistMapShowPurchased.addEventListener("change", function () {
+        mapShowPurchased = wishlistMapShowPurchased.checked;
+        if (mapPageShowPurchased) {
+            mapPageShowPurchased.checked = mapShowPurchased;
+        }
+        renderWishlist();
+        if (activeViewName === "map") {
+            renderMapPage();
+        }
+    });
+}
+
+if (mapPageShowPurchased) {
+    mapPageShowPurchased.addEventListener("change", function () {
+        mapShowPurchased = mapPageShowPurchased.checked;
+        if (wishlistMapShowPurchased) {
+            wishlistMapShowPurchased.checked = mapShowPurchased;
+        }
+        renderMapPage();
+        if (wishlistViewMode === "map") {
+            renderWishlistMap();
+        }
+    });
+}
+
+if (wishlistGroupToggle) {
+    wishlistGroupToggle.addEventListener("click", function () {
+        listGroupedByCategory = !listGroupedByCategory;
+        renderWishlist();
+    });
+}
+
+if (wishlistCollapseAllBtn) {
+    wishlistCollapseAllBtn.addEventListener("click", function () {
+        for (const group of groupProductsByCategory(getVisibleProducts())) {
+            collapsedListCategories.add(group.key);
+        }
+        renderWishlist();
+    });
+}
+
+if (wishlistExpandAllBtn) {
+    wishlistExpandAllBtn.addEventListener("click", function () {
+        collapsedListCategories.clear();
+        renderWishlist();
+    });
 }
 
 
@@ -5274,6 +6224,7 @@ readFeatureSettings();
 buildFeaturesMenu();
 readSavedState();
 readCalcState();
+initWishlistViewIcons();
 
 render();
 renderCalcHistory();

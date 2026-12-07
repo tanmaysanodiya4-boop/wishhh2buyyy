@@ -30,6 +30,8 @@
             </nav>
 
             <div class="topbar-actions">
+                <button class="map-toggle" id="map-toggle" type="button" data-open-view="map" aria-label="Wishlist map" aria-pressed="false" title="Wishlist map"></button>
+
                 <button class="calc-toggle" id="calc-toggle" type="button" aria-label="Open calculator" aria-pressed="false" title="Open calculator">
                     <span class="calc-toggle-icon" aria-hidden="true">±</span>
                     <span class="calc-toggle-label">Calculator</span>
@@ -281,10 +283,37 @@
                 </div>
             </section>
 
-            <p id="wishlist-result-count" class="result-count" aria-live="polite"></p>
+            <div class="wishlist-view-controls" aria-label="Wishlist display options">
+                <div class="wishlist-view-toggle" role="group" aria-label="Wishlist layout">
+                    <button class="wishlist-view-btn is-active" id="wishlist-view-list" type="button" aria-label="List view" title="List view" aria-pressed="true"></button>
+                    <button class="wishlist-view-btn" id="wishlist-view-map" type="button" aria-label="Map view" title="Map view" aria-pressed="false"></button>
+                </div>
+
+                <div id="wishlist-group-controls" class="wishlist-group-controls">
+                    <button class="secondary-button wishlist-group-toggle" id="wishlist-group-toggle" type="button" aria-pressed="false">
+                        Group by category
+                    </button>
+                    <button class="secondary-button wishlist-group-bulk-btn" id="wishlist-collapse-all" type="button" hidden>
+                        Collapse all
+                    </button>
+                    <button class="secondary-button wishlist-group-bulk-btn" id="wishlist-expand-all" type="button" hidden>
+                        Expand all
+                    </button>
+                </div>
+
+                <label id="wishlist-map-purchased-label" class="wishlist-map-purchased-toggle" hidden>
+                    <input type="checkbox" id="wishlist-map-show-purchased">
+                    <span>Show purchased</span>
+                </label>
+
+                <p id="wishlist-result-count" class="result-count" aria-live="polite"></p>
+            </div>
+
             <div id="wishlist-items" class="wishlist-items">
                 <p class="empty-state">Your wishlist is empty. Add a product from the dashboard to get started.</p>
             </div>
+
+            <div id="wishlist-map-wrap" class="wishlist-map-wrap" hidden></div>
         </section>
 
         <section class="page-view" id="planner-view" aria-labelledby="planner-title" hidden>
@@ -296,6 +325,25 @@
 
             <p id="planner-live-status" class="sr-only" aria-live="polite"></p>
             <div id="planner-content" class="planner-content"></div>
+        </section>
+
+        <section class="page-view" id="map-view" aria-labelledby="map-view-title" hidden>
+            <div class="page-heading">
+                <p class="eyebrow">CATEGORY TREE</p>
+                <h1 id="map-view-title">Wishlist Map</h1>
+                <p class="page-description">All your wishlist items organized by category.</p>
+            </div>
+
+            <div class="map-view-controls" aria-label="Wishlist map options">
+                <label class="wishlist-map-purchased-toggle">
+                    <input type="checkbox" id="map-page-show-purchased">
+                    <span>Show purchased</span>
+                </label>
+
+                <p id="map-page-result-count" class="result-count" aria-live="polite"></p>
+            </div>
+
+            <div id="map-page-wrap" class="wishlist-map-wrap"></div>
         </section>
     </main>
 
