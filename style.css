@@ -110,7 +110,6 @@ input[type="number"]::-webkit-outer-spin-button {
 	top: 0;
 	border-bottom: 1px solid var(--line);
 	background: var(--topbar);
-	box-shadow: 0 4px 18px rgba(20, 55, 70, 0.04);
 	backdrop-filter: blur(14px);
 }
 
@@ -121,21 +120,24 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 .topbar-inner {
-	min-height: 76px;
+	min-height: 82px;
+	padding: 10px 0;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 24px;
+	gap: 28px;
 }
 
 .brand {
 	display: inline-flex;
 	align-items: center;
 	gap: 11px;
+	flex-shrink: 0;
 	color: var(--text);
 	font-size: 16px;
 	font-weight: 700;
 	text-decoration: none;
+	white-space: nowrap;
 }
 
 .brand-mark {
@@ -155,37 +157,50 @@ input[type="number"]::-webkit-outer-spin-button {
 .view-navigation {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	justify-content: center;
+	gap: 22px;
 }
 
 .topbar-actions {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 10px;
+	flex-shrink: 0;
 }
 
 .view-tab {
-	min-height: 42px;
-	padding: 0 16px;
-	border: 1px solid transparent;
-	border-radius: 8px;
+	min-height: 40px;
+	padding: 0 4px;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
 	background: transparent;
+	box-shadow: none;
 	color: var(--muted);
 	cursor: pointer;
-	transition: color var(--ease), background-color var(--ease), border-color var(--ease), box-shadow var(--ease), transform var(--ease);
+	transition: color var(--ease), border-color var(--ease);
 }
 
-.view-tab:hover,
-.view-tab.is-active {
-	border-color: var(--accent);
-	background: var(--accent);
-	color: var(--accent-ink);
-	box-shadow: 0 5px 14px var(--accent-glow);
-	transform: translateY(-1px);
+.view-tab:hover {
+	border-bottom-color: transparent;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text);
+	transform: none;
+}
+
+.view-tab.is-active,
+.view-tab.is-active:hover {
+	border-bottom-color: var(--accent-text);
+	background: transparent;
+	box-shadow: none;
+	color: var(--text);
+	text-shadow: none;
+	transform: none;
 }
 
 .view-tab:active {
-	transform: translateY(0);
+	transform: none;
 }
 
 .view-tab[hidden],
@@ -214,8 +229,9 @@ input[type="number"]::-webkit-outer-spin-button {
 
 .features-toggle {
 	min-width: 44px;
-	min-height: 44px;
-	padding: 0;
+	min-height: 40px;
+	padding: 0 12px;
+	gap: 6px;
 }
 
 .theme-toggle:hover,
@@ -1235,14 +1251,6 @@ h2 {
    BATCH 3: EDIT MODAL, UNDO, EXPORT/IMPORT
    ------------------------------------------ */
 
-/* Chart data action row */
-.chart-data-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 4px;
-}
-
 /* Edit modal dialog */
 .edit-modal {
 	width: min(100% - 32px, 820px);
@@ -1767,11 +1775,41 @@ body.calc-open .app-message.app-message-right,
 	box-shadow: 0 0 12px var(--highlight-glow);
 }
 
+.features-menu-body {
+	display: grid;
+	gap: 14px;
+	padding: 12px 14px 14px;
+	overflow-y: auto;
+}
+
+.more-section-label {
+	margin: 0 0 8px;
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.6px;
+	text-transform: uppercase;
+}
+
 .features-menu-list {
 	display: grid;
 	gap: 10px;
-	padding: 12px 14px 14px;
-	overflow-y: auto;
+}
+
+.more-data-section {
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+
+.more-data-actions {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.more-data-actions .secondary-button {
+	min-height: 44px;
+	padding: 0 10px;
 }
 
 .feature-row {
@@ -2245,6 +2283,7 @@ body.calc-open .app-message.app-message-right,
 	.calc-panel,
 	.calc-panel.is-closing,
 	.features-menu,
+	.view-tab,
 	.planner-item,
 	.planner-item.is-dragging,
 	.planner-month-card,
@@ -2254,13 +2293,13 @@ body.calc-open .app-message.app-message-right,
 	}
 }
 
-@media (max-width: 760px) {
-	.topbar-actions {
-		gap: 8px;
+@media (max-width: 900px) {
+	.topbar-inner {
+		gap: 16px;
 	}
 
-	.view-tab {
-		padding: 0 10px;
+	.view-navigation {
+		gap: 16px;
 	}
 
 	.theme-toggle,
@@ -2279,6 +2318,46 @@ body.calc-open .app-message.app-message-right,
 		clip: rect(0, 0, 0, 0);
 		white-space: nowrap;
 		clip-path: inset(50%);
+	}
+}
+
+@media (max-width: 760px) {
+	.topbar-inner {
+		flex-wrap: wrap;
+		gap: 10px 12px;
+		padding: 12px 0;
+	}
+
+	.brand {
+		order: 1;
+		margin-right: auto;
+	}
+
+	.topbar-actions {
+		order: 2;
+		gap: 8px;
+	}
+
+	.view-navigation {
+		order: 3;
+		flex-basis: 100%;
+		width: 100%;
+		justify-content: flex-start;
+		gap: 20px;
+		overflow-x: auto;
+		padding-top: 2px;
+	}
+
+	.view-tab {
+		flex: 0 0 auto;
+		min-height: 44px;
+		padding: 0 4px;
+		text-align: center;
+	}
+
+	.features-toggle {
+		min-height: 44px;
+		padding: 0 12px;
 	}
 
 	.planner-timeline {
@@ -2447,8 +2526,7 @@ body.calc-open .app-message.app-message-right,
 	.topbar-inner {
 		width: min(100% - 24px, 1080px);
 		min-height: 68px;
-		flex-wrap: wrap;
-		gap: 8px 6px;
+		gap: 8px 10px;
 		padding: 10px 0;
 	}
 
@@ -2458,9 +2536,7 @@ body.calc-open .app-message.app-message-right,
 
 	.brand {
 		gap: 8px;
-		margin-right: auto;
 		font-size: 14px;
-		white-space: nowrap;
 	}
 
 	.brand-mark {
@@ -2469,28 +2545,20 @@ body.calc-open .app-message.app-message-right,
 	}
 
 	.topbar-actions {
-		display: contents;
-	}
-
-	.view-navigation {
-		order: 3;
-		flex-basis: 100%;
-		width: 100%;
 		gap: 6px;
 	}
 
-	.view-tab {
-		flex: 1;
-		min-height: 44px;
-		padding: 0 8px;
-		font-size: 13px;
-		text-align: center;
+	.view-navigation {
+		gap: 16px;
 	}
 
-	.calc-toggle,
-	.theme-toggle,
+	.view-tab {
+		padding: 0 4px;
+		font-size: 13px;
+	}
+
 	.features-toggle {
-		order: 2;
+		padding: 0 10px;
 	}
 
 	.planner-month-card,

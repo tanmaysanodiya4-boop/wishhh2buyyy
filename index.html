@@ -17,19 +17,19 @@
                 <span class="brand-name">My Wishlist</span>
             </a>
 
-            <div class="topbar-actions">
-                <nav class="view-navigation" aria-label="Main navigation">
-                    <button class="view-tab is-active" type="button" data-view="dashboard" aria-pressed="true" aria-current="page">
-                        Dashboard
-                    </button>
-                    <button class="view-tab" type="button" data-view="wishlist" aria-pressed="false">
-                        Wishlist
-                    </button>
-                    <button class="view-tab" type="button" data-view="planner" aria-pressed="false">
-                        Planner
-                    </button>
-                </nav>
+            <nav class="view-navigation" aria-label="Main navigation">
+                <button class="view-tab is-active" type="button" data-view="dashboard" aria-pressed="true" aria-current="page">
+                    Dashboard
+                </button>
+                <button class="view-tab" type="button" data-view="wishlist" aria-pressed="false">
+                    Wishlist
+                </button>
+                <button class="view-tab" type="button" data-view="planner" aria-pressed="false">
+                    Planner
+                </button>
+            </nav>
 
+            <div class="topbar-actions">
                 <button class="calc-toggle" id="calc-toggle" type="button" aria-label="Open calculator" aria-pressed="false" title="Open calculator">
                     <span class="calc-toggle-icon" aria-hidden="true">±</span>
                     <span class="calc-toggle-label">Calculator</span>
@@ -40,8 +40,9 @@
                     <span class="theme-toggle-label">Light mode</span>
                 </button>
 
-                <button class="features-toggle" id="features-toggle" type="button" aria-label="Features and settings" aria-expanded="false" aria-haspopup="true" aria-controls="features-menu" title="Features and settings">
+                <button class="features-toggle" id="features-toggle" type="button" aria-label="More options" aria-expanded="false" aria-haspopup="true" aria-controls="features-menu" title="More options">
                     <span class="features-toggle-icon" aria-hidden="true">⋮</span>
+                    <span class="features-toggle-label">More</span>
                 </button>
             </div>
         </div>
@@ -127,14 +128,6 @@
                 </div>
 
                 <div id="chart-area" class="chart-area" aria-label="Monthly spending chart"></div>
-
-                <div class="chart-data-actions">
-                    <button class="text-button" type="button" id="load-sample-data">Load sample data</button>
-                    <button class="text-button" type="button" id="remove-sample-data">Remove sample data</button>
-                    <button class="text-button" type="button" id="export-data">Export JSON</button>
-                    <button class="text-button" type="button" id="import-data">Import JSON</button>
-                    <input type="file" id="import-file" accept=".json" aria-label="Select JSON file to import" hidden>
-                </div>
             </section>
 
             <section class="dashboard-insights" aria-label="Wishlist insights">
@@ -299,12 +292,27 @@
     <section id="features-menu" class="features-menu" role="dialog" aria-labelledby="features-menu-title" tabindex="-1" hidden>
         <div class="features-menu-head">
             <div>
-                <p class="eyebrow features-eyebrow">OPTIONAL TOOLS</p>
-                <h2 id="features-menu-title" class="features-menu-title">Features</h2>
+                <p class="eyebrow features-eyebrow">TOOLS &amp; DATA</p>
+                <h2 id="features-menu-title" class="features-menu-title">More</h2>
             </div>
-            <button id="features-menu-close" class="features-menu-close" type="button" aria-label="Close features menu" title="Close features menu">×</button>
+            <button id="features-menu-close" class="features-menu-close" type="button" aria-label="Close more menu" title="Close more menu">×</button>
         </div>
-        <div id="features-menu-list" class="features-menu-list"></div>
+        <div class="features-menu-body">
+            <div>
+                <p class="more-section-label">Features</p>
+                <div id="features-menu-list" class="features-menu-list"></div>
+            </div>
+            <div class="more-data-section" aria-label="Data actions">
+                <p class="more-section-label">Data</p>
+                <div class="more-data-actions">
+                    <button class="secondary-button" type="button" id="load-sample-data">Load sample data</button>
+                    <button class="secondary-button" type="button" id="remove-sample-data">Remove sample data</button>
+                    <button class="secondary-button" type="button" id="export-data">Export JSON</button>
+                    <button class="secondary-button" type="button" id="import-data">Import JSON</button>
+                    <input type="file" id="import-file" accept=".json" aria-label="Select JSON file to import" hidden>
+                </div>
+            </div>
+        </div>
     </section>
 
     <!-- Edit product modal (Batch 3) -->
