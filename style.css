@@ -2014,6 +2014,17 @@ body.calc-open .app-message.app-message-right,
 	font-weight: 600;
 }
 
+.planner-month-left.is-over-budget {
+	color: var(--warning);
+	font-weight: 700;
+}
+
+.planner-month-card.is-drop-target {
+	border-color: var(--accent);
+	background: var(--surface-raised);
+	box-shadow: var(--shadow-hover), 0 0 24px var(--accent-glow);
+}
+
 .planner-progress-wrap {
 	margin-bottom: 16px;
 }
@@ -2070,11 +2081,23 @@ body.calc-open .app-message.app-message-right,
 	border: 1px solid var(--line);
 	border-radius: 9px;
 	background: var(--surface-raised);
+	transition: opacity var(--ease), border-color var(--ease), box-shadow var(--ease);
+}
+
+.planner-item[draggable="true"] {
+	cursor: grab;
+}
+
+.planner-item.is-dragging {
+	opacity: 0.42;
+	border-color: var(--accent);
+	cursor: grabbing;
 }
 
 .planner-item-main {
 	display: grid;
 	gap: 5px;
+	flex: 1 1 auto;
 	min-width: 0;
 }
 
@@ -2126,6 +2149,36 @@ body.calc-open .app-message.app-message-right,
 	font-size: 11px;
 }
 
+.planner-item-controls {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-shrink: 0;
+}
+
+.planner-move-select {
+	min-height: 36px;
+	max-width: 175px;
+	padding: 8px 9px;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	background: var(--surface);
+	color: var(--text);
+	font-size: 12px;
+	cursor: pointer;
+	transition: border-color var(--ease), box-shadow var(--ease), background-color var(--ease);
+}
+
+.planner-move-select:hover {
+	border-color: var(--accent);
+	background: var(--surface-raised);
+}
+
+.planner-move-select:focus-visible {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
 .planner-item-price-wrap {
 	display: grid;
 	justify-items: end;
@@ -2165,6 +2218,16 @@ body.calc-open .app-message.app-message-right,
 	font-size: 13px;
 }
 
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	clip-path: inset(50%);
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
@@ -2181,7 +2244,12 @@ body.calc-open .app-message.app-message-right,
 
 	.calc-panel,
 	.calc-panel.is-closing,
-	.features-menu {
+	.features-menu,
+	.planner-item,
+	.planner-item.is-dragging,
+	.planner-month-card,
+	.planner-month-card.is-drop-target {
+		transition: none;
 		animation: none;
 	}
 }
@@ -2221,6 +2289,11 @@ body.calc-open .app-message.app-message-right,
 	.planner-timeline::before,
 	.planner-month-card::before {
 		display: none;
+	}
+
+	.planner-move-select {
+		min-height: 44px;
+		padding: 12px 9px;
 	}
 
 	.wishlist-toolbar {
@@ -2439,6 +2512,19 @@ body.calc-open .app-message.app-message-right,
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 8px;
+	}
+
+	.planner-item-controls {
+		width: 100%;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 10px;
+	}
+
+	.planner-move-select {
+		max-width: none;
+		flex: 1 1 140px;
+		min-width: 0;
 	}
 
 	.planner-item-price-wrap {

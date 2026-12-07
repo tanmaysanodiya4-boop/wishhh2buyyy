@@ -53,6 +53,7 @@ const viewTabs = document.querySelectorAll(".view-tab");
 const pageViews = document.querySelectorAll(".page-view");
 const plannerView = document.querySelector("#planner-view");
 const plannerSummary = document.querySelector("#planner-summary");
+const plannerLiveStatus = document.querySelector("#planner-live-status");
 const plannerContent = document.querySelector("#planner-content");
 
 const brandLink = document.querySelector(".brand");
@@ -183,14 +184,17 @@ const priorityRank = {
 let messageTimer;
 
 function showAppMessage(message) {
+    clearTimeout(messageTimer);
+    clearTimeout(undoTimer);
+    activeUndoAction = null;
+    appMessage.style.pointerEvents = "";
+
     appMessage.textContent = message;
 
     appMessage.classList.toggle(
         "is-visible",
         message !== ""
     );
-
-    clearTimeout(messageTimer);
 
     if (message !== "") {
         updateAppMessagePlacement();
@@ -273,6 +277,12 @@ function formatRupees(amount) {
 
 function sanitizeMonthlyIncome(value) {
     return Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function sanitizePlannedMonth(value) {
+    return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
+        ? value
+        : "";
 }
 
 function formatWorkValue(value) {
@@ -645,7 +655,9 @@ function readSavedState() {
                         Number.isFinite(product.savedAmount) &&
                         product.savedAmount >= 0
                             ? product.savedAmount
-                            : 0
+                            : 0,
+
+                    plannedMonth: sanitizePlannedMonth(product.plannedMonth)
                 };
             });
 
@@ -2286,7 +2298,8 @@ function loadSampleData() {
             purchased: true,
             purchasedAt: date.getTime(),
             createdAt: date.getTime(),
-            savedAmount: 0
+            savedAmount: 0,
+            plannedMonth: ""
         });
     });
 
@@ -2342,6 +2355,7 @@ function buildPlan() {
         return {
             hasUnpurchased: false,
             months: [],
+            allMonths: [],
             needsSaving: [],
             later: [],
             summary: "Add products to see your plan."
@@ -2351,6 +2365,7 @@ function buildPlan() {
     const now = new Date();
     const spentThisMonth = getCurrentMonthSpent();
     const months = [];
+    const monthByKey = new Map();
 
     for (let offset = 0; offset < MAX_PLAN_MONTHS; offset += 1) {
         const monthDate = new Date(now.getFullYear(), now.getMonth() + offset, 1);
@@ -2361,7 +2376,7 @@ function buildPlan() {
             ? Math.max(0, monthlyBudget - alreadySpent)
             : Math.max(0, monthlyBudget);
 
-        months.push({
+        const slot = {
             offset: offset,
             key: `${year}-${String(month + 1).padStart(2, "0")}`,
             label: monthDate.toLocaleDateString("en-IN", { month: "long", year: "numeric" }),
@@ -2373,9 +2388,14 @@ function buildPlan() {
             plannedTotal: 0,
             remaining: capacity,
             items: []
-        });
+        };
+
+        months.push(slot);
+        monthByKey.set(slot.key, slot);
     }
 
+    const pinnedReady = [];
+    const pinnedPlanned = [];
     const readyItems = [];
     const remainingItems = [];
 
@@ -2384,23 +2404,46 @@ function buildPlan() {
             ? product.savedAmount
             : 0;
         const plannedAmount = Math.max(0, product.price - saved);
+        const pinnedKey = sanitizePlannedMonth(product.plannedMonth);
+        const pinnedSlot = pinnedKey ? monthByKey.get(pinnedKey) : null;
         const entry = {
             product: product,
             plannedAmount: plannedAmount,
             savedAmount: saved,
             isReady: plannedAmount === 0,
-            targetMonthIndex: parseTargetMonthIndex(product.targetDate)
+            targetMonthIndex: parseTargetMonthIndex(product.targetDate),
+            pinnedSlot: pinnedSlot || null
         };
 
-        if (entry.isReady) {
+        if (entry.pinnedSlot) {
+            if (entry.isReady) {
+                pinnedReady.push(entry);
+            } else {
+                pinnedPlanned.push(entry);
+            }
+        } else if (entry.isReady) {
             readyItems.push(entry);
         } else {
             remainingItems.push(entry);
         }
     }
 
+    pinnedReady.sort(comparePlanItems);
+    pinnedPlanned.sort(comparePlanItems);
     readyItems.sort(comparePlanItems);
     remainingItems.sort(comparePlanItems);
+
+    for (const item of pinnedReady) {
+        item.pinnedSlot.items.push({
+            product: item.product,
+            plannedAmount: 0,
+            savedAmount: item.savedAmount,
+            isReady: true,
+            isAfterTargetDate:
+                item.targetMonthIndex !== null &&
+                item.pinnedSlot.monthIndex > item.targetMonthIndex
+        });
+    }
 
     for (const item of readyItems) {
         months[0].items.push({
@@ -2412,6 +2455,21 @@ function buildPlan() {
                 item.targetMonthIndex !== null &&
                 months[0].monthIndex > item.targetMonthIndex
         });
+    }
+
+    for (const item of pinnedPlanned) {
+        const slot = item.pinnedSlot;
+        slot.items.push({
+            product: item.product,
+            plannedAmount: item.plannedAmount,
+            savedAmount: item.savedAmount,
+            isReady: false,
+            isAfterTargetDate:
+                item.targetMonthIndex !== null &&
+                slot.monthIndex > item.targetMonthIndex
+        });
+        slot.remaining -= item.plannedAmount;
+        slot.plannedTotal += item.plannedAmount;
     }
 
     const needsSaving = [];
@@ -2471,6 +2529,13 @@ function buildPlan() {
         return month.items.length > 0;
     });
 
+    const allMonths = months.map(function (month) {
+        return {
+            key: month.key,
+            label: month.label
+        };
+    });
+
     let summary;
     if (
         activeMonths.length === 1 &&
@@ -2492,15 +2557,126 @@ function buildPlan() {
     return {
         hasUnpurchased: true,
         months: activeMonths,
+        allMonths: allMonths,
         needsSaving: needsSaving,
         later: later,
         summary: summary
     };
 }
 
-function createPlannerItemElement(item, extraNote) {
+let draggedProductId = null;
+let draggedFromMonthKey = "";
+
+function clearPlannerDragStates() {
+    draggedProductId = null;
+    draggedFromMonthKey = "";
+    if (!plannerContent) {
+        return;
+    }
+    for (const el of plannerContent.querySelectorAll(".is-dragging")) {
+        el.classList.remove("is-dragging");
+    }
+    for (const el of plannerContent.querySelectorAll(".is-drop-target")) {
+        el.classList.remove("is-drop-target");
+    }
+}
+
+function announcePlannerStatus(text) {
+    if (plannerLiveStatus) {
+        plannerLiveStatus.textContent = text;
+    }
+}
+
+function formatMonthKeyLabel(monthKey) {
+    if (!monthKey) {
+        return "unscheduled";
+    }
+    const parts = monthKey.split("-");
+    const year = Number(parts[0]);
+    const month = Number(parts[1]) - 1;
+    if (!Number.isFinite(year) || !Number.isFinite(month)) {
+        return monthKey;
+    }
+    return new Date(year, month, 1).toLocaleDateString("en-IN", {
+        month: "long",
+        year: "numeric"
+    });
+}
+
+function movePlannedItem(productId, targetMonthKey, currentMonthKey) {
+    if (!targetMonthKey || targetMonthKey === currentMonthKey) {
+        return;
+    }
+
+    const product = products.find(function (item) {
+        return item.id === productId && !item.purchased;
+    });
+    if (!product || product.plannedMonth === targetMonthKey) {
+        return;
+    }
+
+    const previousPlannedMonth = sanitizePlannedMonth(product.plannedMonth);
+    const previousDisplayLabel = currentMonthKey
+        ? formatMonthKeyLabel(currentMonthKey)
+        : "unscheduled";
+    const targetLabel = formatMonthKeyLabel(targetMonthKey);
+    const productName = product.name;
+
+    product.plannedMonth = targetMonthKey;
+    saveState();
+    render();
+
+    if (plannerContent) {
+        for (const select of plannerContent.querySelectorAll(".planner-move-select")) {
+            if (select.dataset.productId === productId) {
+                select.focus();
+                break;
+            }
+        }
+    }
+
+    announcePlannerStatus(`Moved ${productName} to ${targetLabel}`);
+
+    showUndoMessage(
+        `Moved "${productName}" to ${targetLabel}. `,
+        `Undo moving ${productName}`,
+        function () {
+            const target = products.find(function (item) {
+                return item.id === productId;
+            });
+            if (!target) {
+                clearUndoMessage();
+                return;
+            }
+            target.plannedMonth = previousPlannedMonth;
+            saveState();
+            render();
+            announcePlannerStatus(`Moved ${productName} back to ${previousDisplayLabel}`);
+            showAppMessage(`"${productName}" moved back.`);
+        }
+    );
+}
+
+function createPlannerItemElement(item, extraNote, allMonths, currentMonthKey) {
     const li = document.createElement("li");
     li.className = "planner-item";
+    li.draggable = true;
+
+    li.addEventListener("dragstart", function (event) {
+        if (event.target !== li && event.target.closest("select")) {
+            event.preventDefault();
+            return;
+        }
+        draggedProductId = item.product.id;
+        draggedFromMonthKey = currentMonthKey;
+        li.classList.add("is-dragging");
+        if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", item.product.id);
+        }
+    });
+
+    li.addEventListener("dragend", clearPlannerDragStates);
 
     const main = document.createElement("div");
     main.className = "planner-item-main";
@@ -2546,6 +2722,9 @@ function createPlannerItemElement(item, extraNote) {
     }
 
     const displayPrice = item.isReady ? item.product.price : item.plannedAmount;
+    const controls = document.createElement("div");
+    controls.className = "planner-item-controls";
+
     const priceWrap = document.createElement("div");
     priceWrap.className = "planner-item-price-wrap";
 
@@ -2561,7 +2740,43 @@ function createPlannerItemElement(item, extraNote) {
     workTime.hidden = workLabel === "";
 
     priceWrap.append(price, workTime);
-    li.append(main, priceWrap);
+
+    const moveSelect = document.createElement("select");
+    moveSelect.className = "planner-move-select";
+    moveSelect.dataset.productId = item.product.id;
+    moveSelect.setAttribute("aria-label", `Move ${item.product.name} to month`);
+
+    if (currentMonthKey === "") {
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Move to month…";
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        moveSelect.append(placeholder);
+    }
+
+    for (const monthOption of allMonths) {
+        const option = document.createElement("option");
+        option.value = monthOption.key;
+        option.textContent = monthOption.label;
+        option.selected = monthOption.key === currentMonthKey;
+        moveSelect.append(option);
+    }
+
+    moveSelect.addEventListener("mousedown", function (event) {
+        event.stopPropagation();
+    });
+
+    moveSelect.addEventListener("change", function () {
+        const chosenMonth = moveSelect.value;
+        if (!chosenMonth || chosenMonth === currentMonthKey) {
+            return;
+        }
+        movePlannedItem(item.product.id, chosenMonth, currentMonthKey);
+    });
+
+    controls.append(priceWrap, moveSelect);
+    li.append(main, controls);
     return li;
 }
 
@@ -2598,10 +2813,40 @@ function renderPlanner() {
             }
 
             card.className = `planner-month-card${isNew ? " is-new" : ""}`;
+            card.dataset.monthKey = month.key;
             if (isNew) {
                 card.style.animationDelay = `${Math.min(animationIndex, 8) * 60}ms`;
                 animationIndex += 1;
             }
+
+            card.addEventListener("dragover", function (event) {
+                if (draggedProductId !== null && draggedFromMonthKey === month.key) {
+                    return;
+                }
+                event.preventDefault();
+                if (event.dataTransfer) {
+                    event.dataTransfer.dropEffect = "move";
+                }
+                card.classList.add("is-drop-target");
+            });
+
+            card.addEventListener("dragleave", function (event) {
+                if (event.relatedTarget && card.contains(event.relatedTarget)) {
+                    return;
+                }
+                card.classList.remove("is-drop-target");
+            });
+
+            card.addEventListener("drop", function (event) {
+                event.preventDefault();
+                const droppedId = (event.dataTransfer && event.dataTransfer.getData("text/plain")) || draggedProductId;
+                const fromKey = draggedFromMonthKey;
+                clearPlannerDragStates();
+                if (!droppedId) {
+                    return;
+                }
+                movePlannedItem(droppedId, month.key, fromKey);
+            });
 
             const head = document.createElement("div");
             head.className = "planner-card-head";
@@ -2616,21 +2861,25 @@ function renderPlanner() {
             totalEl.className = "planner-month-total";
             totalEl.textContent = `Month total: ${formatRupees(month.plannedTotal)}`;
 
+            const usedAmount = month.alreadySpent + month.plannedTotal;
+            const isOverBudget = usedAmount > monthlyBudget;
+
             const leftEl = document.createElement("span");
-            leftEl.className = "planner-month-left";
-            leftEl.textContent = `${formatRupees(month.remaining)} left`;
+            leftEl.className = `planner-month-left${isOverBudget ? " is-over-budget" : ""}`;
+            leftEl.textContent = isOverBudget
+                ? `${formatRupees(usedAmount - monthlyBudget)} over budget`
+                : `${formatRupees(month.remaining)} left`;
 
             totals.append(totalEl, leftEl);
             head.append(title, totals);
 
-            const usedAmount = month.alreadySpent + month.plannedTotal;
             const pct = monthlyBudget > 0 ? (usedAmount / monthlyBudget) * 100 : 0;
 
             const progressWrap = document.createElement("div");
             progressWrap.className = "planner-progress-wrap";
 
             const progress = document.createElement("progress");
-            progress.className = `planner-progress${usedAmount > monthlyBudget ? " is-over-budget" : ""}`;
+            progress.className = `planner-progress${isOverBudget ? " is-over-budget" : ""}`;
             progress.max = 100;
             progress.value = Math.min(Math.max(pct, 0), 100);
             progress.setAttribute("aria-label", `${month.label} budget used`);
@@ -2642,7 +2891,7 @@ function renderPlanner() {
             list.className = "planner-item-list";
 
             for (const item of month.items) {
-                list.append(createPlannerItemElement(item, ""));
+                list.append(createPlannerItemElement(item, "", plan.allMonths, month.key));
             }
 
             card.append(head, progressWrap, list);
@@ -2705,7 +2954,7 @@ function renderPlanner() {
         list.className = "planner-item-list";
 
         for (const item of group.items) {
-            list.append(createPlannerItemElement(item, group.getNote(item)));
+            list.append(createPlannerItemElement(item, group.getNote(item), plan.allMonths, ""));
         }
 
         card.append(head, list);
@@ -3145,7 +3394,10 @@ productForm.addEventListener(
                 Date.now(),
 
             savedAmount:
-                0
+                0,
+
+            plannedMonth:
+                ""
         };
 
 
@@ -3327,10 +3579,49 @@ editForm.addEventListener("submit", function (event) {
 // BATCH 3-B: UNDO REMOVE
 // ------------------------------------------
 
-// Stores the last removed product and its original position for undo.
-let undoProduct  = null;
-let undoIndex    = -1;
-let undoTimer    = null;
+let activeUndoAction = null;
+let undoTimer        = null;
+
+function clearUndoMessage() {
+    clearTimeout(undoTimer);
+    activeUndoAction = null;
+    appMessage.classList.remove("is-visible");
+    appMessage.style.pointerEvents = "";
+}
+
+function showUndoMessage(messageText, undoAriaLabel, onUndo) {
+    clearTimeout(messageTimer);
+    clearTimeout(undoTimer);
+    activeUndoAction = onUndo;
+    appMessage.textContent = "";
+
+    const msgText = document.createElement("span");
+    msgText.textContent = messageText;
+
+    const undoBtn = document.createElement("button");
+    undoBtn.className = "undo-button";
+    undoBtn.textContent = "Undo";
+    undoBtn.type = "button";
+    undoBtn.setAttribute("aria-label", undoAriaLabel);
+    undoBtn.addEventListener("click", function () {
+        if (!activeUndoAction) {
+            return;
+        }
+        const action = activeUndoAction;
+        clearTimeout(undoTimer);
+        activeUndoAction = null;
+        appMessage.style.pointerEvents = "";
+        action();
+    });
+
+    appMessage.append(msgText, undoBtn);
+    appMessage.classList.add("is-visible");
+    // pointer-events: none is on .app-message by default; override while visible
+    appMessage.style.pointerEvents = "auto";
+    updateAppMessagePlacement();
+
+    undoTimer = setTimeout(clearUndoMessage, 5000);
+}
 
 function removeProductWithUndo(productId, productName) {
 
@@ -3339,8 +3630,8 @@ function removeProductWithUndo(productId, productName) {
     if (index === -1) { return; }
 
     // Stash for undo
-    undoProduct = products[index];
-    undoIndex   = index;
+    const removedProduct = products[index];
+    const removedIndex   = index;
 
     // Remove from array
     products.splice(index, 1);
@@ -3350,44 +3641,16 @@ function removeProductWithUndo(productId, productName) {
     saveState();
     render();
 
-    // Show app message with an Undo button
-    // We clear the message bar text and append two child nodes safely.
-    clearTimeout(undoTimer);
-    appMessage.textContent = "";
-
-    const msgText = document.createElement("span");
-    msgText.textContent = `"${productName}" removed. `;
-
-    const undoBtn = document.createElement("button");
-    undoBtn.className = "undo-button";
-    undoBtn.textContent = "Undo";
-    undoBtn.type = "button";
-    undoBtn.setAttribute("aria-label", `Undo removal of ${productName}`);
-    undoBtn.addEventListener("click", function () {
-        if (undoProduct) {
-            // Re-insert at original position
-            products.splice(undoIndex, 0, undoProduct);
-            undoProduct = null;
-            undoIndex   = -1;
-            clearTimeout(undoTimer);
+    showUndoMessage(
+        `"${productName}" removed. `,
+        `Undo removal of ${productName}`,
+        function () {
+            products.splice(removedIndex, 0, removedProduct);
             saveState();
             render();
             showAppMessage(`"${productName}" restored.`);
         }
-    });
-
-    appMessage.append(msgText, undoBtn);
-    appMessage.classList.add("is-visible");
-    // pointer-events: none is on .app-message by default; override while visible
-    appMessage.style.pointerEvents = "auto";
-    updateAppMessagePlacement();
-
-    undoTimer = setTimeout(function () {
-        appMessage.classList.remove("is-visible");
-        appMessage.style.pointerEvents = "";
-        undoProduct = null;
-        undoIndex   = -1;
-    }, 5000);
+    );
 }
 
 
@@ -3474,7 +3737,8 @@ function importData(file) {
                     purchasedAt: Number.isFinite(product.purchasedAt) ? product.purchasedAt : null,
                     createdAt:  Number.isFinite(product.createdAt) ? product.createdAt : Date.now(),
                     savedAmount: Number.isFinite(product.savedAmount) && product.savedAmount >= 0
-                                     ? product.savedAmount : 0
+                                     ? product.savedAmount : 0,
+                    plannedMonth: sanitizePlannedMonth(product.plannedMonth)
                 };
             });
 
