@@ -699,6 +699,12 @@ function showView(viewName) {
             "aria-pressed",
             String(isActive)
         );
+
+        if (isActive) {
+            tab.setAttribute("aria-current", "page");
+        } else {
+            tab.removeAttribute("aria-current");
+        }
     }
 
 
@@ -5081,3 +5087,4 @@ render();
 renderCalcHistory();
 renderCalcDisplay();
 applyAllFeatures();
+showView("dashboard");
