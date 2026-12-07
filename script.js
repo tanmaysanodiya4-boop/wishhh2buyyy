@@ -5,6 +5,7 @@
 const WORK_DAYS_PER_MONTH = 22;
 const WORK_HOURS_PER_DAY = 8;
 const WORK_HOURS_PER_MONTH = WORK_DAYS_PER_MONTH * WORK_HOURS_PER_DAY;
+const MAX_PLAN_MONTHS = 12;
 
 // ------------------------------------------
 // 1. GET ELEMENTS FROM HTML
@@ -50,6 +51,9 @@ const resultCount = document.querySelector("#wishlist-result-count");
 
 const viewTabs = document.querySelectorAll(".view-tab");
 const pageViews = document.querySelectorAll(".page-view");
+const plannerView = document.querySelector("#planner-view");
+const plannerSummary = document.querySelector("#planner-summary");
+const plannerContent = document.querySelector("#planner-content");
 
 const brandLink = document.querySelector(".brand");
 const themeToggle = document.querySelector("#theme-toggle");
@@ -121,6 +125,7 @@ let featureSettings = {};
 // Tracks which product IDs have already been rendered at least once.
 // Cards only get the fade-up animation the very first time they appear.
 const renderedCardIds = new Set();
+const renderedPlannerKeys = new Set();
 
 
 // ------------------------------------------
@@ -317,6 +322,15 @@ function getWorkTimeLabel(price) {
     const monthsText = formatWorkValue(workHours / WORK_HOURS_PER_MONTH);
     const monthUnit = monthsText === "1" ? "month" : "months";
     return `≈ ${monthsText} ${monthUnit} of work`;
+}
+
+function getMonthsOfBudgetLabel(amount, lowercase = false) {
+    if (!Number.isFinite(amount) || !Number.isFinite(monthlyBudget) || monthlyBudget <= 0) {
+        return "";
+    }
+    const months = Math.ceil(amount / monthlyBudget);
+    const prefix = lowercase ? "about" : "About";
+    return `${prefix} ${months} month${months === 1 ? "" : "s"} of budget`;
 }
 
 
@@ -655,6 +669,9 @@ function readSavedState() {
 // ------------------------------------------
 
 function showView(viewName) {
+    if (viewName === "planner" && !isFeatureEnabled("planner-tab")) {
+        viewName = "dashboard";
+    }
 
     for (const tab of viewTabs) {
 
@@ -677,6 +694,10 @@ function showView(viewName) {
 
         view.hidden =
             view.id !== `${viewName}-view`;
+    }
+
+    if (viewName === "planner") {
+        renderPlanner();
     }
 }
 
@@ -1558,11 +1579,9 @@ function renderWishlist() {
 
             // "About N months" note for items that cost more than the monthly budget
             if (product.price > monthlyBudget && monthlyBudget > 0) {
-                const months = Math.ceil(product.price / monthlyBudget);
                 const monthsNote = document.createElement("p");
                 monthsNote.className = "months-note";
-                monthsNote.textContent =
-                    `About ${months} month${months === 1 ? "" : "s"} of budget`;
+                monthsNote.textContent = getMonthsOfBudgetLabel(product.price, false);
                 details.append(monthsNote);
             }
         }
@@ -2278,6 +2297,437 @@ function loadSampleData() {
 
 
 // ------------------------------------------
+// 17b. PURCHASE PLANNER (PART 1)
+// ------------------------------------------
+
+function parseTargetMonthIndex(targetDate) {
+    if (typeof targetDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        return null;
+    }
+    const parts = targetDate.split("-");
+    const year = Number(parts[0]);
+    const month = Number(parts[1]) - 1;
+    if (!Number.isFinite(year) || !Number.isFinite(month) || month < 0 || month > 11) {
+        return null;
+    }
+    return year * 12 + month;
+}
+
+function comparePlanItems(a, b) {
+    const rankDiff = priorityRank[a.product.priority] - priorityRank[b.product.priority];
+    if (rankDiff !== 0) {
+        return rankDiff;
+    }
+
+    const aDate = a.product.targetDate || "";
+    const bDate = b.product.targetDate || "";
+    if (aDate !== bDate) {
+        if (aDate === "") { return 1; }
+        if (bDate === "") { return -1; }
+        return aDate < bDate ? -1 : 1;
+    }
+
+    if (a.plannedAmount !== b.plannedAmount) {
+        return a.plannedAmount - b.plannedAmount;
+    }
+    return a.product.price - b.product.price;
+}
+
+function buildPlan() {
+    const unpurchased = products.filter(function (product) {
+        return !product.purchased;
+    });
+
+    if (unpurchased.length === 0) {
+        return {
+            hasUnpurchased: false,
+            months: [],
+            needsSaving: [],
+            later: [],
+            summary: "Add products to see your plan."
+        };
+    }
+
+    const now = new Date();
+    const spentThisMonth = getCurrentMonthSpent();
+    const months = [];
+
+    for (let offset = 0; offset < MAX_PLAN_MONTHS; offset += 1) {
+        const monthDate = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+        const year = monthDate.getFullYear();
+        const month = monthDate.getMonth();
+        const alreadySpent = offset === 0 ? spentThisMonth : 0;
+        const capacity = offset === 0
+            ? Math.max(0, monthlyBudget - alreadySpent)
+            : Math.max(0, monthlyBudget);
+
+        months.push({
+            offset: offset,
+            key: `${year}-${String(month + 1).padStart(2, "0")}`,
+            label: monthDate.toLocaleDateString("en-IN", { month: "long", year: "numeric" }),
+            year: year,
+            month: month,
+            monthIndex: year * 12 + month,
+            capacity: capacity,
+            alreadySpent: alreadySpent,
+            plannedTotal: 0,
+            remaining: capacity,
+            items: []
+        });
+    }
+
+    const readyItems = [];
+    const remainingItems = [];
+
+    for (const product of unpurchased) {
+        const saved = Number.isFinite(product.savedAmount) && product.savedAmount > 0
+            ? product.savedAmount
+            : 0;
+        const plannedAmount = Math.max(0, product.price - saved);
+        const entry = {
+            product: product,
+            plannedAmount: plannedAmount,
+            savedAmount: saved,
+            isReady: plannedAmount === 0,
+            targetMonthIndex: parseTargetMonthIndex(product.targetDate)
+        };
+
+        if (entry.isReady) {
+            readyItems.push(entry);
+        } else {
+            remainingItems.push(entry);
+        }
+    }
+
+    readyItems.sort(comparePlanItems);
+    remainingItems.sort(comparePlanItems);
+
+    for (const item of readyItems) {
+        months[0].items.push({
+            product: item.product,
+            plannedAmount: 0,
+            savedAmount: item.savedAmount,
+            isReady: true,
+            isAfterTargetDate:
+                item.targetMonthIndex !== null &&
+                months[0].monthIndex > item.targetMonthIndex
+        });
+    }
+
+    const needsSaving = [];
+    const later = [];
+    const lastWindowMonthIndex = months[months.length - 1].monthIndex;
+
+    for (const item of remainingItems) {
+        if (monthlyBudget <= 0 || item.plannedAmount > monthlyBudget) {
+            const monthsNeeded = monthlyBudget > 0
+                ? Math.ceil(item.plannedAmount / monthlyBudget)
+                : 0;
+            const estimatedCompletionIndex = monthsNeeded > 0
+                ? months[0].monthIndex + monthsNeeded - 1
+                : months[0].monthIndex;
+
+            needsSaving.push({
+                product: item.product,
+                plannedAmount: item.plannedAmount,
+                savedAmount: item.savedAmount,
+                monthsNeeded: monthsNeeded,
+                isAfterTargetDate:
+                    item.targetMonthIndex !== null &&
+                    estimatedCompletionIndex > item.targetMonthIndex
+            });
+            continue;
+        }
+
+        const slot = months.find(function (month) {
+            return month.remaining >= item.plannedAmount;
+        });
+
+        if (slot) {
+            slot.items.push({
+                product: item.product,
+                plannedAmount: item.plannedAmount,
+                savedAmount: item.savedAmount,
+                isReady: false,
+                isAfterTargetDate:
+                    item.targetMonthIndex !== null &&
+                    slot.monthIndex > item.targetMonthIndex
+            });
+            slot.remaining -= item.plannedAmount;
+            slot.plannedTotal += item.plannedAmount;
+        } else {
+            later.push({
+                product: item.product,
+                plannedAmount: item.plannedAmount,
+                savedAmount: item.savedAmount,
+                isAfterTargetDate:
+                    item.targetMonthIndex !== null &&
+                    lastWindowMonthIndex >= item.targetMonthIndex
+            });
+        }
+    }
+
+    const activeMonths = months.filter(function (month) {
+        return month.items.length > 0;
+    });
+
+    let summary;
+    if (
+        activeMonths.length === 1 &&
+        activeMonths[0].offset === 0 &&
+        needsSaving.length === 0 &&
+        later.length === 0
+    ) {
+        summary = "Everything on your wishlist fits in this month.";
+    } else if (activeMonths.length > 0 && needsSaving.length === 0 && later.length === 0) {
+        const lastMonth = activeMonths[activeMonths.length - 1];
+        summary = `At this pace, your wishlist is done by ${lastMonth.label}.`;
+    } else if (activeMonths.length > 0) {
+        const lastMonth = activeMonths[activeMonths.length - 1];
+        summary = `Monthly items fit by ${lastMonth.label}; remaining items need saving up or more time.`;
+    } else {
+        summary = "Your remaining items cost more than one month's budget or fall beyond 12 months.";
+    }
+
+    return {
+        hasUnpurchased: true,
+        months: activeMonths,
+        needsSaving: needsSaving,
+        later: later,
+        summary: summary
+    };
+}
+
+function createPlannerItemElement(item, extraNote) {
+    const li = document.createElement("li");
+    li.className = "planner-item";
+
+    const main = document.createElement("div");
+    main.className = "planner-item-main";
+
+    const name = document.createElement("span");
+    name.className = "planner-item-name";
+    name.textContent = item.product.name;
+
+    const badges = document.createElement("div");
+    badges.className = "planner-item-badges";
+
+    const priority = document.createElement("span");
+    priority.className = `priority-badge priority-${item.product.priority.toLowerCase()}`;
+    priority.textContent = `${item.product.priority} priority`;
+    badges.append(priority);
+
+    if (item.isReady) {
+        const readyBadge = document.createElement("span");
+        readyBadge.className = "planner-badge-ready";
+        readyBadge.textContent = "Ready to buy";
+        badges.append(readyBadge);
+    }
+
+    if (item.isAfterTargetDate) {
+        const dateBadge = document.createElement("span");
+        dateBadge.className = "planner-badge-warning";
+        dateBadge.textContent = "After target date";
+        badges.append(dateBadge);
+    }
+
+    main.append(name, badges);
+
+    if (extraNote) {
+        const note = document.createElement("p");
+        note.className = "planner-item-note";
+        note.textContent = extraNote;
+        main.append(note);
+    } else if (item.savedAmount > 0 && !item.isReady) {
+        const savedNote = document.createElement("p");
+        savedNote.className = "planner-item-note";
+        savedNote.textContent = `${formatRupees(item.savedAmount)} saved of ${formatRupees(item.product.price)}`;
+        main.append(savedNote);
+    }
+
+    const displayPrice = item.isReady ? item.product.price : item.plannedAmount;
+    const priceWrap = document.createElement("div");
+    priceWrap.className = "planner-item-price-wrap";
+
+    const price = document.createElement("strong");
+    price.className = "planner-item-price";
+    price.textContent = formatRupees(displayPrice);
+
+    const workTime = document.createElement("p");
+    workTime.className = "planner-item-work-time";
+    workTime.dataset.price = String(displayPrice);
+    const workLabel = getWorkTimeLabel(displayPrice);
+    workTime.textContent = workLabel;
+    workTime.hidden = workLabel === "";
+
+    priceWrap.append(price, workTime);
+    li.append(main, priceWrap);
+    return li;
+}
+
+function renderPlanner() {
+    if (!plannerSummary || !plannerContent) {
+        return;
+    }
+
+    const plan = buildPlan();
+    const isPlannerVisible = Boolean(plannerView && !plannerView.hidden);
+
+    plannerSummary.textContent = plan.summary;
+    plannerContent.textContent = "";
+
+    if (!plan.hasUnpurchased) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "Your wishlist has no unpurchased items yet. Add a product from the dashboard to build your plan.";
+        plannerContent.append(empty);
+        return;
+    }
+
+    let animationIndex = 0;
+
+    if (plan.months.length > 0) {
+        const timeline = document.createElement("div");
+        timeline.className = "planner-timeline";
+
+        for (const month of plan.months) {
+            const card = document.createElement("article");
+            const isNew = !renderedPlannerKeys.has(month.key);
+            if (isPlannerVisible) {
+                renderedPlannerKeys.add(month.key);
+            }
+
+            card.className = `planner-month-card${isNew ? " is-new" : ""}`;
+            if (isNew) {
+                card.style.animationDelay = `${Math.min(animationIndex, 8) * 60}ms`;
+                animationIndex += 1;
+            }
+
+            const head = document.createElement("div");
+            head.className = "planner-card-head";
+
+            const title = document.createElement("h2");
+            title.textContent = month.label;
+
+            const totals = document.createElement("div");
+            totals.className = "planner-card-totals";
+
+            const totalEl = document.createElement("span");
+            totalEl.className = "planner-month-total";
+            totalEl.textContent = `Month total: ${formatRupees(month.plannedTotal)}`;
+
+            const leftEl = document.createElement("span");
+            leftEl.className = "planner-month-left";
+            leftEl.textContent = `${formatRupees(month.remaining)} left`;
+
+            totals.append(totalEl, leftEl);
+            head.append(title, totals);
+
+            const usedAmount = month.alreadySpent + month.plannedTotal;
+            const pct = monthlyBudget > 0 ? (usedAmount / monthlyBudget) * 100 : 0;
+
+            const progressWrap = document.createElement("div");
+            progressWrap.className = "planner-progress-wrap";
+
+            const progress = document.createElement("progress");
+            progress.className = `planner-progress${usedAmount > monthlyBudget ? " is-over-budget" : ""}`;
+            progress.max = 100;
+            progress.value = Math.min(Math.max(pct, 0), 100);
+            progress.setAttribute("aria-label", `${month.label} budget used`);
+            progress.textContent = `${Math.round(pct)}%`;
+
+            progressWrap.append(progress);
+
+            const list = document.createElement("ul");
+            list.className = "planner-item-list";
+
+            for (const item of month.items) {
+                list.append(createPlannerItemElement(item, ""));
+            }
+
+            card.append(head, progressWrap, list);
+            timeline.append(card);
+        }
+
+        plannerContent.append(timeline);
+    }
+
+    const groups = [
+        {
+            key: "needs-saving",
+            title: "Needs saving up",
+            subtitle: "Items that cost more than one full monthly budget.",
+            items: plan.needsSaving,
+            getNote: function (item) {
+                return getMonthsOfBudgetLabel(item.plannedAmount, true);
+            }
+        },
+        {
+            key: "later",
+            title: "Later",
+            subtitle: "Items that do not fit within the next 12 months.",
+            items: plan.later,
+            getNote: function () {
+                return "";
+            }
+        }
+    ];
+
+    for (const group of groups) {
+        if (group.items.length === 0) {
+            continue;
+        }
+
+        const card = document.createElement("section");
+        const isNew = !renderedPlannerKeys.has(group.key);
+        if (isPlannerVisible) {
+            renderedPlannerKeys.add(group.key);
+        }
+
+        card.className = `planner-group-card${isNew ? " is-new" : ""}`;
+        if (isNew) {
+            card.style.animationDelay = `${Math.min(animationIndex, 8) * 60}ms`;
+            animationIndex += 1;
+        }
+
+        const head = document.createElement("div");
+        head.className = "planner-group-head";
+
+        const heading = document.createElement("h2");
+        heading.textContent = group.title;
+
+        const subtitle = document.createElement("p");
+        subtitle.textContent = group.subtitle;
+
+        head.append(heading, subtitle);
+
+        const list = document.createElement("ul");
+        list.className = "planner-item-list";
+
+        for (const item of group.items) {
+            list.append(createPlannerItemElement(item, group.getNote(item)));
+        }
+
+        card.append(head, list);
+        plannerContent.append(card);
+    }
+}
+
+function updatePlannerWorkTimeLabels() {
+    if (!plannerContent) {
+        return;
+    }
+    const labels = plannerContent.querySelectorAll(".planner-item-work-time");
+    for (const label of labels) {
+        const price = Number(label.dataset.price);
+        const text = getWorkTimeLabel(price);
+        label.textContent = text;
+        label.hidden = text === "";
+    }
+}
+
+
+// ------------------------------------------
 // 18. RENDER EVERYTHING
 // ------------------------------------------
 
@@ -2288,6 +2738,8 @@ function render() {
     renderWishlist();
 
     renderChart();
+
+    renderPlanner();
 }
 
 
@@ -3966,6 +4418,7 @@ function applyWorkHoursFeature(isOn) {
         workHoursExtraEl.hidden = !isOn;
     }
     updateWishlistWorkTimeLabels();
+    updatePlannerWorkTimeLabels();
     updateAppMessagePlacement();
 }
 
@@ -4124,6 +4577,7 @@ function buildIncomeFormElement() {
             saveState();
             renderDashboard();
             updateWishlistWorkTimeLabels();
+            updatePlannerWorkTimeLabels();
             showAppMessage("Monthly income cleared.");
             return;
         }
@@ -4142,6 +4596,7 @@ function buildIncomeFormElement() {
         saveState();
         renderDashboard();
         updateWishlistWorkTimeLabels();
+        updatePlannerWorkTimeLabels();
 
         showAppMessage(
             newIncome === 0
