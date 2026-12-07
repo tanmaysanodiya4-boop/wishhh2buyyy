@@ -41,6 +41,7 @@ let monthlyIncomeInput = null;
 
 const categorySummary = document.querySelector("#category-summary");
 const priorityPreview = document.querySelector("#priority-preview");
+const monthlySummaryContent = document.querySelector("#monthly-summary-content");
 
 const searchInput = document.querySelector("#wishlist-search");
 const categoryFilter = document.querySelector("#wishlist-category-filter");
@@ -724,16 +725,15 @@ function showView(viewName) {
 // 11. CALCULATE MONTHLY SPENDING
 // ------------------------------------------
 
-function getCurrentMonthSpent() {
-
-    const currentDate = new Date();
+function getMonthSpent(year, month) {
 
     return products.reduce(
         function (total, product) {
 
             if (
                 !product.purchased ||
-                !product.purchasedAt
+                !Number.isFinite(product.purchasedAt) ||
+                !Number.isFinite(product.price)
             ) {
 
                 return total;
@@ -744,12 +744,14 @@ function getCurrentMonthSpent() {
                 new Date(product.purchasedAt);
 
 
-            const sameMonth =
-                purchasedDate.getFullYear() ===
-                    currentDate.getFullYear() &&
+            if (Number.isNaN(purchasedDate.getTime())) {
+                return total;
+            }
 
-                purchasedDate.getMonth() ===
-                    currentDate.getMonth();
+
+            const sameMonth =
+                purchasedDate.getFullYear() === year &&
+                purchasedDate.getMonth() === month;
 
 
             if (sameMonth) {
@@ -762,6 +764,189 @@ function getCurrentMonthSpent() {
         },
         0
     );
+}
+
+
+function getCurrentMonthSpent() {
+
+    const currentDate = new Date();
+
+    return getMonthSpent(
+        currentDate.getFullYear(),
+        currentDate.getMonth()
+    );
+}
+
+
+function formatMonthYearLabel(date) {
+
+    return date.toLocaleDateString("en-US", {
+        month: "long",
+        year: "numeric"
+    });
+}
+
+
+function renderMonthlySummary() {
+
+    if (!monthlySummaryContent) {
+        return;
+    }
+
+    monthlySummaryContent.textContent = "";
+
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+    const prevDate = new Date(currentYear, currentMonth - 1, 1);
+
+    const currentSpent = getMonthSpent(currentYear, currentMonth);
+    const lastMonthSpent = getMonthSpent(
+        prevDate.getFullYear(),
+        prevDate.getMonth()
+    );
+    const hasBudget = Number.isFinite(monthlyBudget) && monthlyBudget > 0;
+
+    const currentBlock = document.createElement("div");
+    currentBlock.className = "monthly-summary-block";
+
+    const currentRow = document.createElement("div");
+    currentRow.className = "monthly-summary-row";
+
+    const currentLabel = document.createElement("span");
+    currentLabel.className = "monthly-summary-label";
+    currentLabel.textContent =
+        "This month (" + formatMonthYearLabel(now) + ")";
+
+    const currentValue = document.createElement("span");
+    currentValue.className = "monthly-summary-value";
+    currentValue.textContent = hasBudget
+        ? formatRupees(currentSpent) + " of " + formatRupees(monthlyBudget)
+        : formatRupees(currentSpent) + " spent";
+
+    if (hasBudget && currentSpent > monthlyBudget) {
+        currentValue.classList.add("is-over-budget");
+    }
+
+    currentRow.appendChild(currentLabel);
+    currentRow.appendChild(currentValue);
+    currentBlock.appendChild(currentRow);
+
+    const statusText = document.createElement("p");
+    statusText.className = "monthly-summary-status";
+
+    if (hasBudget) {
+        const usedPercent = Math.round((currentSpent / monthlyBudget) * 100);
+        const isOverBudget = currentSpent > monthlyBudget;
+        const barPercent = Math.min(
+            Math.max((currentSpent / monthlyBudget) * 100, 0),
+            100
+        );
+        const ariaPercent = Math.min(Math.max(usedPercent, 0), 100);
+
+        statusText.textContent = isOverBudget
+            ? usedPercent + "% of monthly budget used (over budget by " +
+                formatRupees(currentSpent - monthlyBudget) + ")"
+            : usedPercent + "% of monthly budget used";
+
+        if (isOverBudget) {
+            statusText.classList.add("is-over-budget");
+        }
+
+        currentBlock.appendChild(statusText);
+
+        const track = document.createElement("div");
+        track.className = "summary-progress-track";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", "This month spending progress");
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        track.setAttribute("aria-valuenow", String(ariaPercent));
+        track.setAttribute(
+            "aria-valuetext",
+            usedPercent + "% of monthly budget used" +
+                (isOverBudget ? " (over budget)" : "")
+        );
+
+        const fill = document.createElement("div");
+        fill.className = "summary-progress-fill";
+        if (isOverBudget) {
+            fill.classList.add("is-over-budget");
+        }
+        fill.style.width = barPercent + "%";
+
+        track.appendChild(fill);
+        currentBlock.appendChild(track);
+    } else {
+        statusText.textContent = "Set a monthly budget to see progress";
+        currentBlock.appendChild(statusText);
+    }
+
+    const comparisonBlock = document.createElement("div");
+    comparisonBlock.className = "monthly-summary-block monthly-summary-comparison";
+
+    const comparisonRow = document.createElement("div");
+    comparisonRow.className = "monthly-summary-row";
+
+    const lastLabel = document.createElement("span");
+    lastLabel.className = "monthly-summary-label";
+    lastLabel.textContent =
+        "Last month (" + formatMonthYearLabel(prevDate) + ")";
+
+    const lastValue = document.createElement("span");
+    lastValue.className = "monthly-summary-value";
+    if (hasBudget && lastMonthSpent > 0) {
+        const lastUsedPercent = Math.round(
+            (lastMonthSpent / monthlyBudget) * 100
+        );
+        lastValue.textContent =
+            formatRupees(lastMonthSpent) +
+            " (" + lastUsedPercent + "% of current budget)";
+    } else {
+        lastValue.textContent = formatRupees(lastMonthSpent);
+    }
+
+    comparisonRow.appendChild(lastLabel);
+    comparisonRow.appendChild(lastValue);
+    comparisonBlock.appendChild(comparisonRow);
+
+    const diffText = document.createElement("p");
+    diffText.className = "monthly-summary-diff";
+
+    if (currentSpent === 0 && lastMonthSpent === 0) {
+        diffText.textContent = "No purchases yet";
+    } else if (lastMonthSpent === 0) {
+        diffText.textContent = "No purchases last month";
+    } else {
+        const diff = currentSpent - lastMonthSpent;
+        if (diff === 0) {
+            diffText.textContent = "Same as last month (0% change)";
+        } else if (diff > 0) {
+            const changePercent = Math.round((diff / lastMonthSpent) * 100);
+            diffText.textContent =
+                formatRupees(diff) +
+                " more than last month (up " + changePercent + "%)";
+        } else {
+            const absDiff = Math.abs(diff);
+            const changePercent = Math.round(
+                (absDiff / lastMonthSpent) * 100
+            );
+            diffText.textContent =
+                formatRupees(absDiff) +
+                " less than last month (down " + changePercent + "%)";
+        }
+    }
+
+    comparisonBlock.appendChild(diffText);
+
+    const noteText = document.createElement("p");
+    noteText.className = "monthly-summary-note";
+    noteText.textContent =
+        "Last month's percentage is measured against your current monthly budget, because budget history is not saved.";
+    comparisonBlock.appendChild(noteText);
+
+    monthlySummaryContent.appendChild(currentBlock);
+    monthlySummaryContent.appendChild(comparisonBlock);
 }
 
 
@@ -890,6 +1075,13 @@ function renderDashboard() {
     // --------------------------
 
     renderBuyNext(remaining);
+
+
+    // --------------------------
+    // Monthly summary
+    // --------------------------
+
+    renderMonthlySummary();
 
 
     // --------------------------
