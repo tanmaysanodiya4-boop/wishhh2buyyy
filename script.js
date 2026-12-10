@@ -730,6 +730,49 @@ function readSavedState() {
 // 10. CHANGE PAGE VIEW
 // ------------------------------------------
 
+function syncHeadingDataText(heading) {
+    if (!heading) {
+        return;
+    }
+
+    heading.setAttribute("data-text", heading.textContent || "");
+}
+
+function initViewTitleGlitches() {
+    const headings = document.querySelectorAll(".page-heading h1");
+    for (const heading of headings) {
+        syncHeadingDataText(heading);
+        heading.addEventListener("animationend", (event) => {
+            if (event.animationName === "title-glitch-right") {
+                heading.classList.remove("is-glitching");
+            }
+        });
+    }
+}
+
+function triggerViewTitleGlitch(viewName) {
+    const view = document.getElementById(`${viewName}-view`);
+    if (!view || view.hidden) {
+        return;
+    }
+
+    const heading = view.querySelector(".page-heading h1");
+    if (!heading) {
+        return;
+    }
+
+    syncHeadingDataText(heading);
+    heading.classList.remove("is-glitching");
+
+    if (calcReducedMotion && calcReducedMotion.matches) {
+        return;
+    }
+
+    // Restart the one-shot animation reliably when switching views quickly.
+    void heading.offsetWidth;
+    heading.classList.add("is-glitching");
+}
+
 function showView(viewName) {
     if (viewName === "planner" && !isFeatureEnabled("planner-tab")) {
         viewName = "dashboard";
@@ -786,6 +829,8 @@ function showView(viewName) {
         }
         renderMapPage();
     }
+
+    triggerViewTitleGlitch(viewName);
 }
 
 
@@ -2197,7 +2242,10 @@ function createWishlistCardElement(product, remainingBudget) {
 
 
         purchaseButton.className =
-            "secondary-button";
+            "secondary-button wishlist-purchase-btn";
+
+        purchaseButton.dataset.productId =
+            product.id;
 
 
         purchaseButton.textContent =
@@ -2210,6 +2258,7 @@ function createWishlistCardElement(product, remainingBudget) {
             "click",
             function () {
 
+                const wasPurchased = product.purchased;
                 product.purchased =
                     !product.purchased;
 
@@ -2227,6 +2276,19 @@ function createWishlistCardElement(product, remainingBudget) {
                 renderWishlist();
 
                 renderChart();
+
+                if (wishlistItems) {
+                    for (const btn of wishlistItems.querySelectorAll(".wishlist-purchase-btn")) {
+                        if (btn.dataset.productId === product.id && !btn.closest("[hidden]")) {
+                            btn.focus({ preventScroll: true });
+                            break;
+                        }
+                    }
+                }
+
+                if (!wasPurchased && product.purchased) {
+                    playPurchaseAnimation();
+                }
             }
         );
 
@@ -3023,6 +3085,178 @@ function createSvgElement(name, attributes) {
         element.setAttribute(attribute, String(value));
     }
     return element;
+}
+
+
+let activePurchaseFxOverlay = null;
+let purchaseFxTimer = null;
+
+function removePurchaseAnimationOverlay() {
+    clearTimeout(purchaseFxTimer);
+    purchaseFxTimer = null;
+    if (activePurchaseFxOverlay && activePurchaseFxOverlay.parentNode) {
+        activePurchaseFxOverlay.parentNode.removeChild(activePurchaseFxOverlay);
+    }
+    activePurchaseFxOverlay = null;
+}
+
+function createPurchaseNoteSvg(index) {
+    const note = createSvgElement("g", {
+        class: `purchase-fx-note purchase-fx-note-${index}`
+    });
+    note.append(
+        createSvgElement("rect", {
+            class: "purchase-fx-note-body",
+            x: "50",
+            y: "40",
+            width: "22",
+            height: "12",
+            rx: "2"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-note-band",
+            x: "56",
+            y: "43",
+            width: "10",
+            height: "6",
+            rx: "1"
+        })
+    );
+    return note;
+}
+
+function createPurchaseSlipSvg(index) {
+    const slip = createSvgElement("g", {
+        class: `purchase-fx-slip purchase-fx-slip-${index}`
+    });
+    slip.append(
+        createSvgElement("rect", {
+            class: "purchase-fx-slip-body",
+            x: "136",
+            y: "41",
+            width: "16",
+            height: "11",
+            rx: "2"
+        }),
+        createSvgElement("line", {
+            class: "purchase-fx-slip-line",
+            x1: "139",
+            y1: "45",
+            x2: "149",
+            y2: "45"
+        }),
+        createSvgElement("line", {
+            class: "purchase-fx-slip-line",
+            x1: "139",
+            y1: "48",
+            x2: "146",
+            y2: "48"
+        })
+    );
+    return slip;
+}
+
+function playPurchaseAnimation() {
+    if (calcReducedMotion && calcReducedMotion.matches) {
+        return;
+    }
+
+    removePurchaseAnimationOverlay();
+
+    const overlay = document.createElement("div");
+    overlay.className = "purchase-fx-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+
+    const svg = createSvgElement("svg", {
+        class: "purchase-fx-svg",
+        viewBox: "0 0 210 92",
+        width: "210",
+        height: "92",
+        "aria-hidden": "true"
+    });
+
+    for (let i = 1; i <= 3; i += 1) {
+        svg.append(createPurchaseNoteSvg(i));
+    }
+
+    for (let i = 1; i <= 4; i += 1) {
+        svg.append(createPurchaseSlipSvg(i));
+    }
+
+    const machine = createSvgElement("g", {
+        class: "purchase-fx-machine"
+    });
+    machine.append(
+        createSvgElement("rect", {
+            class: "purchase-fx-box",
+            x: "68",
+            y: "18",
+            width: "74",
+            height: "54",
+            rx: "8"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-screen",
+            x: "80",
+            y: "27",
+            width: "50",
+            height: "14",
+            rx: "3"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-scanline",
+            x: "85",
+            y: "33",
+            width: "26",
+            height: "2",
+            rx: "1"
+        }),
+        createSvgElement("circle", {
+            class: "purchase-fx-led",
+            cx: "122",
+            cy: "34",
+            r: "2.2"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-vent",
+            x: "82",
+            y: "49",
+            width: "20",
+            height: "3",
+            rx: "1.5"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-vent",
+            x: "82",
+            y: "55",
+            width: "14",
+            height: "3",
+            rx: "1.5"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-slot",
+            x: "66",
+            y: "37",
+            width: "6",
+            height: "18",
+            rx: "2"
+        }),
+        createSvgElement("rect", {
+            class: "purchase-fx-slot",
+            x: "138",
+            y: "38",
+            width: "6",
+            height: "16",
+            rx: "2"
+        })
+    );
+
+    svg.append(machine);
+    overlay.append(svg);
+    document.body.appendChild(overlay);
+
+    activePurchaseFxOverlay = overlay;
+    purchaseFxTimer = setTimeout(removePurchaseAnimationOverlay, 2120);
 }
 
 
@@ -6230,4 +6464,5 @@ render();
 renderCalcHistory();
 renderCalcDisplay();
 applyAllFeatures();
+initViewTitleGlitches();
 showView("dashboard");
