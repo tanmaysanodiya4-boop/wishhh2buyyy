@@ -23,6 +23,7 @@
                 </button>
                 <button class="view-tab" type="button" data-view="wishlist" aria-pressed="false">
                     Wishlist
+                    <span class="tab-count" id="wishlist-tab-count" hidden></span>
                 </button>
                 <button class="view-tab" type="button" data-view="planner" aria-pressed="false">
                     Planner
@@ -144,6 +145,15 @@
                         <p class="muted-copy">Add a product to see your category breakdown.</p>
                     </div>
                 </article>
+                <article class="insight-panel" aria-labelledby="skipped-title">
+                    <div class="section-heading">
+                        <div>
+                            <p class="eyebrow">PURCHASES YOU SKIPPED</p>
+                            <h2 id="skipped-title">Money not spent</h2>
+                        </div>
+                    </div>
+                    <div id="skipped-summary" class="skipped-summary"></div>
+                </article>
             </section>
 
             <section class="buy-next-section" aria-labelledby="buy-next-title">
@@ -220,6 +230,21 @@
                     <div class="form-field">
                         <label for="product-target-date">Target date <span class="optional-label">Optional</span></label>
                         <input type="date" id="product-target-date">
+                    </div>
+
+                    <div class="form-field">
+                        <label for="product-target-price">Target price <span class="optional-label">Optional</span></label>
+                        <input type="number" id="product-target-price" placeholder="Price you are waiting for" min="0" step="0.01">
+                    </div>
+
+                    <div class="form-field">
+                        <label for="product-cool-off">Cooling-off timer</label>
+                        <select id="product-cool-off">
+                            <option value="0" selected>No timer</option>
+                            <option value="1">24 hours</option>
+                            <option value="7">7 days</option>
+                            <option value="30">30 days</option>
+                        </select>
                     </div>
 
                     <div class="form-field form-field-wide">
@@ -414,6 +439,20 @@
                     <label for="edit-saved-amount">Saved so far <span class="optional-label">Optional</span></label>
                     <input type="number" id="edit-saved-amount" min="0" step="1" placeholder="0">
                 </div>
+                <div class="form-field">
+                    <label for="edit-target-price">Target price <span class="optional-label">Optional</span></label>
+                    <input type="number" id="edit-target-price" min="0" step="0.01" placeholder="Not set">
+                </div>
+                <div class="form-field">
+                    <label for="edit-cool-off">Cooling-off timer</label>
+                    <select id="edit-cool-off">
+                        <option value="keep" selected>Keep as it is</option>
+                        <option value="0">No timer</option>
+                        <option value="1">Start 24 hours</option>
+                        <option value="7">Start 7 days</option>
+                        <option value="30">Start 30 days</option>
+                    </select>
+                </div>
                 <div class="form-field form-field-wide">
                     <label for="edit-notes">Notes <span class="optional-label">Optional</span></label>
                     <textarea id="edit-notes" rows="3" placeholder="What do you like about it?"></textarea>
@@ -421,6 +460,26 @@
                 <p id="edit-form-message" class="form-message" role="alert"></p>
                 <button class="primary-button" type="submit">Save changes</button>
             </form>
+        </div>
+    </dialog>
+
+    <!-- Compare products -->
+    <div id="compare-bar" class="compare-bar" role="region" aria-label="Compare products" hidden>
+        <p id="compare-bar-text" aria-live="polite"></p>
+        <button id="compare-open" class="secondary-button is-main-action" type="button">Compare</button>
+        <button id="compare-clear" class="secondary-button" type="button">Clear</button>
+    </div>
+
+    <dialog class="edit-modal compare-modal" id="compare-modal" aria-labelledby="compare-modal-title">
+        <div class="edit-modal-inner">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">SIDE BY SIDE</p>
+                    <h2 id="compare-modal-title">Compare products</h2>
+                </div>
+                <button class="secondary-button" id="compare-modal-close" type="button" aria-label="Close comparison">Close</button>
+            </div>
+            <div id="compare-content" class="compare-content" tabindex="0" role="region" aria-label="Comparison table"></div>
         </div>
     </dialog>
 

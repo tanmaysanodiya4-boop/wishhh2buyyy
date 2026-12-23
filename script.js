@@ -20,6 +20,8 @@ const productPriceInput = document.querySelector("#product-price");
 const productPriorityInput = document.querySelector("#product-priority");
 const productTargetDateInput = document.querySelector("#product-target-date");
 const productNotesInput = document.querySelector("#product-notes");
+const productTargetPriceInput = document.querySelector("#product-target-price");
+const productCoolOffInput = document.querySelector("#product-cool-off");
 
 const formMessage = document.querySelector("#form-message");
 const appMessage = document.querySelector("#app-message");
@@ -41,6 +43,17 @@ let monthlyIncomeInput = null;
 
 const categorySummary = document.querySelector("#category-summary");
 const monthlySummaryContent = document.querySelector("#monthly-summary-content");
+const skippedSummary = document.querySelector("#skipped-summary");
+const wishlistTab = document.querySelector('.view-tab[data-view="wishlist"]');
+const wishlistTabCount = document.querySelector("#wishlist-tab-count");
+
+const compareBar = document.querySelector("#compare-bar");
+const compareBarText = document.querySelector("#compare-bar-text");
+const compareOpenButton = document.querySelector("#compare-open");
+const compareClearButton = document.querySelector("#compare-clear");
+const compareModal = document.querySelector("#compare-modal");
+const compareModalClose = document.querySelector("#compare-modal-close");
+const compareContent = document.querySelector("#compare-content");
 
 const searchInput = document.querySelector("#wishlist-search");
 const categoryFilter = document.querySelector("#wishlist-category-filter");
@@ -90,6 +103,8 @@ const editNotesInput      = document.querySelector("#edit-notes");
 const editFormMessage     = document.querySelector("#edit-form-message");
 const editModalClose      = document.querySelector(".edit-modal-close");
 const editSavedAmountInput = document.querySelector("#edit-saved-amount");
+const editTargetPriceInput = document.querySelector("#edit-target-price");
+const editCoolOffInput     = document.querySelector("#edit-cool-off");
 
 // Export / Import elements (Batch 3)
 const exportDataButton = document.querySelector("#export-data");
@@ -134,6 +149,7 @@ const featuresStorageKey = "my-wishlist-features-v1";
 let products = [];
 let monthlyBudget = 10000;
 let monthlyIncome = 0;
+let skippedItems = [];
 let activeTheme = "dark";
 let featureSettings = {};
 
@@ -141,6 +157,13 @@ let featureSettings = {};
 // Cards only get the fade-up animation the very first time they appear.
 const renderedCardIds = new Set();
 const renderedPlannerKeys = new Set();
+
+const MAX_PRICE_HISTORY = 50;
+const MAX_COMPARE_ITEMS = 3;
+const QUICK_SAVE_AMOUNTS = [100, 500];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const compareIds = new Set();
+const expandedPriceIds = new Set();
 
 const MAP_ITEM_NAME_LIMIT = 24;
 let activeViewName = "dashboard";
@@ -231,8 +254,18 @@ const priorityRank = {
 // ------------------------------------------
 
 let messageTimer;
+let saveJustFailed = false;
+const SAVE_FAILED_TEXT = "Not saved: browser storage is full or blocked.";
 
-function showAppMessage(message) {
+// A success message shown right after a failed save must still say so.
+function withSaveWarning(message) {
+    return saveJustFailed && message !== "" && !message.includes(SAVE_FAILED_TEXT)
+        ? `${message.trim()} ${SAVE_FAILED_TEXT} `
+        : message;
+}
+
+function showAppMessage(rawMessage) {
+    const message = withSaveWarning(rawMessage);
     clearTimeout(messageTimer);
     clearTimeout(undoTimer);
     activeUndoAction = null;
@@ -421,7 +454,10 @@ function suggestCategory(productName) {
             category: "electronics",
             keywords: [
                 "phone",
+                "smartphone",
+                "earphone",
                 "laptop",
+                "macbook",
                 "tablet",
                 "headphone",
                 "earbud",
@@ -533,8 +569,8 @@ function suggestCategory(productName) {
     for (const group of keywordGroups) {
 
         const found = group.keywords.some(function (keyword) {
-            // Use word boundaries so "MacBook" does not match "book"
-            const pattern = new RegExp("\\b" + keyword.replace(/[-]/g, "\\-") + "\\b", "i");
+            // Whole words only (so "MacBook" does not match "book"), plural allowed
+            const pattern = new RegExp("\\b" + keyword + "(?:s|es)?\\b", "i");
             return pattern.test(name);
         });
 
@@ -552,21 +588,25 @@ function suggestCategory(productName) {
 // 8. SAVE DATA
 // ------------------------------------------
 
+function buildStateSnapshot() {
+    return {
+        products: products,
+        monthlyBudget: monthlyBudget,
+        monthlyIncome: monthlyIncome,
+        skippedItems: skippedItems
+    };
+}
+
 function saveState() {
 
     try {
 
-        const state = {
-            products: products,
-            monthlyBudget: monthlyBudget,
-            monthlyIncome: monthlyIncome
-        };
-
         localStorage.setItem(
             storageKey,
-            JSON.stringify(state)
+            JSON.stringify(buildStateSnapshot())
         );
 
+        saveJustFailed = false;
         showAppMessage("");
 
     } catch (error) {
@@ -576,9 +616,13 @@ function saveState() {
             error
         );
 
-        showAppMessage(
-            "Your changes could not be saved. Please check browser storage."
-        );
+        saveJustFailed = true;
+        showAppMessage(SAVE_FAILED_TEXT);
+
+        // Only messages from the same action carry the warning.
+        setTimeout(function () {
+            saveJustFailed = false;
+        }, 0);
     }
 }
 
@@ -586,6 +630,133 @@ function saveState() {
 // ------------------------------------------
 // 9. LOAD DATA
 // ------------------------------------------
+
+function sanitizeTargetDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        return "";
+    }
+    return Number.isNaN(new Date(`${value}T00:00:00`).getTime()) ? "" : value;
+}
+
+function sanitizePriceHistory(rawHistory, price, createdAt) {
+    const history = (Array.isArray(rawHistory) ? rawHistory : [])
+        .filter(function (entry) {
+            return (
+                entry &&
+                Number.isFinite(entry.price) && entry.price > 0 &&
+                Number.isFinite(entry.at)
+            );
+        })
+        .map(function (entry) {
+            return { price: entry.price, at: entry.at };
+        })
+        .sort(function (a, b) {
+            return a.at - b.at;
+        });
+
+    if (history.length === 0) {
+        history.push({ price: price, at: createdAt });
+    } else if (history[history.length - 1].price !== price) {
+        history.push({ price: price, at: Date.now() });
+    }
+
+    return history.slice(-MAX_PRICE_HISTORY);
+}
+
+function sanitizeProduct(product, index) {
+    const createdAt = Number.isFinite(product.createdAt)
+        ? product.createdAt
+        : Date.now();
+    const purchased = product.purchased === true;
+    const hasCoolOff =
+        !purchased &&
+        Number.isFinite(product.coolOffStartedAt) &&
+        Number.isFinite(product.coolOffUntil) &&
+        product.coolOffUntil > product.coolOffStartedAt;
+
+    return {
+        id: product.id ? String(product.id) : `${Date.now()}-${index}`,
+        name: product.name,
+        url: product.url,
+        price: product.price,
+        category: getValidatedCategory(product.category),
+        priority: ["High", "Medium", "Low"].includes(product.priority)
+            ? product.priority
+            : "Medium",
+        notes: typeof product.notes === "string" ? product.notes : "",
+        targetDate: sanitizeTargetDate(product.targetDate),
+        purchased: purchased,
+        purchasedAt: Number.isFinite(product.purchasedAt)
+            ? product.purchasedAt
+            : null,
+        createdAt: createdAt,
+        savedAmount:
+            Number.isFinite(product.savedAmount) && product.savedAmount >= 0
+                ? product.savedAmount
+                : 0,
+        plannedMonth: sanitizePlannedMonth(product.plannedMonth),
+        // Cooling-off timer (null = no timer)
+        coolOffStartedAt: hasCoolOff ? product.coolOffStartedAt : null,
+        coolOffUntil: hasCoolOff ? product.coolOffUntil : null,
+        // Target price (0 = not set) and price history
+        targetPrice:
+            Number.isFinite(product.targetPrice) && product.targetPrice > 0
+                ? product.targetPrice
+                : 0,
+        priceHistory: sanitizePriceHistory(
+            product.priceHistory,
+            product.price,
+            createdAt
+        )
+    };
+}
+
+function sanitizeProducts(rawProducts) {
+    const usedIds = new Set();
+
+    return rawProducts
+        .filter(function (product) {
+            return (
+                product &&
+                typeof product.name === "string" &&
+                typeof product.url === "string" &&
+                Number.isFinite(product.price) &&
+                product.price > 0
+            );
+        })
+        .map(function (product, index) {
+            const clean = sanitizeProduct(product, index);
+            const baseId = clean.id;
+            let copy = 2;
+            while (usedIds.has(clean.id)) {
+                clean.id = `${baseId}-${copy}`;
+                copy += 1;
+            }
+            usedIds.add(clean.id);
+            return clean;
+        });
+}
+
+function sanitizeSkippedItems(rawItems) {
+    return (Array.isArray(rawItems) ? rawItems : [])
+        .filter(function (item) {
+            return (
+                item &&
+                typeof item.name === "string" &&
+                Number.isFinite(item.price) && item.price > 0
+            );
+        })
+        .map(function (item, index) {
+            return {
+                id: item.id ? String(item.id) : `skipped-${index}`,
+                name: item.name,
+                price: item.price,
+                skippedAt: Number.isFinite(item.skippedAt)
+                    ? item.skippedAt
+                    : Date.now()
+            };
+        });
+}
 
 function readSavedState() {
 
@@ -631,84 +802,10 @@ function readSavedState() {
 
         // Restore products
 
-        products = state.products
-            .filter(function (product) {
+        // Every field is validated and given a default in sanitizeProduct()
 
-                return (
-                    product &&
-                    typeof product.name === "string" &&
-                    typeof product.url === "string" &&
-                    Number.isFinite(product.price) &&
-                    product.price > 0
-                );
-            })
-            .map(function (product, index) {
-
-                return {
-
-                    id:
-                        product.id ||
-                        `${Date.now()}-${index}`,
-
-                    name:
-                        product.name,
-
-                    url:
-                        product.url,
-
-                    price:
-                        product.price,
-
-                    category:
-                        categories.some(function (category) {
-
-                            return (
-                                category.value ===
-                                product.category
-                            );
-                        })
-                            ? product.category
-                            : "other",
-
-                    priority:
-                        ["High", "Medium", "Low"]
-                            .includes(product.priority)
-                            ? product.priority
-                            : "Medium",
-
-                    notes:
-                        typeof product.notes === "string"
-                            ? product.notes
-                            : "",
-
-                    targetDate:
-                        typeof product.targetDate === "string"
-                            ? product.targetDate
-                            : "",
-
-                    purchased:
-                        product.purchased === true,
-
-                    purchasedAt:
-                        Number.isFinite(product.purchasedAt)
-                            ? product.purchasedAt
-                            : null,
-
-                    createdAt:
-                        Number.isFinite(product.createdAt)
-                            ? product.createdAt
-                            : Date.now(),
-
-                    // Batch 4: saved-so-far amount (safe default = 0)
-                    savedAmount:
-                        Number.isFinite(product.savedAmount) &&
-                        product.savedAmount >= 0
-                            ? product.savedAmount
-                            : 0,
-
-                    plannedMonth: sanitizePlannedMonth(product.plannedMonth)
-                };
-            });
+        products = sanitizeProducts(state.products);
+        skippedItems = sanitizeSkippedItems(state.skippedItems);
 
 
     } catch (error) {
@@ -777,7 +874,10 @@ function showView(viewName) {
             view.id !== `${viewName}-view`;
     }
 
-    if (viewName === "planner") {
+    if (viewName === "dashboard") {
+        // The chart measures its container, so draw it once the view is visible
+        renderChart();
+    } else if (viewName === "planner") {
         renderPlanner();
     } else if (viewName === "map") {
         if (previousView !== "map") {
@@ -785,6 +885,44 @@ function showView(viewName) {
         }
         renderMapPage();
     }
+
+    renderCompareBar();
+}
+
+
+const viewOrder = ["dashboard", "wishlist", "planner", "map"];
+
+// Changes page with a smooth directional transition where the browser
+// supports it. Use showView() directly when code must run right after it.
+function navigateTo(viewName, update) {
+    const isNewView = viewName !== activeViewName;
+    const run = function () {
+        update();
+        if (isNewView) {
+            window.scrollTo(0, 0);
+        }
+    };
+
+    if (
+        !isNewView ||
+        !document.startViewTransition ||
+        document.hidden ||
+        prefersReducedMotion()
+    ) {
+        run();
+        return;
+    }
+
+    document.documentElement.dataset.navDirection =
+        viewOrder.indexOf(viewName) > viewOrder.indexOf(activeViewName)
+            ? "forward"
+            : "back";
+
+    const transition = document.startViewTransition(run);
+    // A skipped transition (fast clicking) rejects these; the view still changes.
+    const ignore = function () {};
+    transition.ready.catch(ignore);
+    transition.finished.catch(ignore);
 }
 
 
@@ -1075,20 +1213,16 @@ function renderDashboard() {
     // Main dashboard values
     // --------------------------
 
-    monthlyBudgetDisplay.textContent =
-        formatRupees(monthlyBudget);
+    setAnimatedMoney(monthlyBudgetDisplay, monthlyBudget);
 
 
-    totalSpentDisplay.textContent =
-        formatRupees(spent);
+    setAnimatedMoney(totalSpentDisplay, spent);
 
 
-    remainingBudgetDisplay.textContent =
-        formatRupees(remaining);
+    setAnimatedMoney(remainingBudgetDisplay, remaining);
 
 
-    wishlistValue.textContent =
-        formatRupees(wishlistTotal);
+    setAnimatedMoney(wishlistValue, wishlistTotal);
 
 
     // --------------------------
@@ -1159,6 +1293,14 @@ function renderDashboard() {
 
 
     // --------------------------
+    // Skipped items and wishlist count
+    // --------------------------
+
+    renderSkippedSummary();
+    renderWishlistTabCount();
+
+
+    // --------------------------
     // Calculator budget comparison line
     // --------------------------
 
@@ -1195,6 +1337,26 @@ function renderBudgetWarning(progressPercent) {
 // 13c. BUY NEXT SUGGESTION
 // ------------------------------------------
 
+// What is still to pay after the money already saved for the item.
+function getAmountLeft(product) {
+    return Math.max(0, product.price - (product.savedAmount || 0));
+}
+
+function getBudgetFit(product, remainingBudget) {
+    const left = getAmountLeft(product);
+
+    if (left === 0) {
+        return { fits: true, label: "Ready to buy" };
+    }
+    if (left <= remainingBudget) {
+        return { fits: true, label: "Fits this month" };
+    }
+    return {
+        fits: false,
+        label: `${formatRupees(left - remainingBudget)} over budget`
+    };
+}
+
 function renderBuyNext(remaining) {
 
     const panel = document.querySelector("#buy-next-content");
@@ -1203,12 +1365,22 @@ function renderBuyNext(remaining) {
     panel.textContent = "";
 
     // Only consider unpurchased products
-    const wanted = products.filter(function (p) { return !p.purchased; });
+    const unpurchased = products.filter(function (p) { return !p.purchased; });
+
+    // Items still cooling off are not suggested yet
+    const wanted = unpurchased.filter(function (p) {
+        return getCoolOffStatus(p) !== "active";
+    });
+    lastActiveCoolOffCount = unpurchased.length - wanted.length;
 
     if (wanted.length === 0) {
         const msg = document.createElement("p");
         msg.className = "muted-copy";
-        msg.textContent = "Everything on your wishlist is purchased.";
+        msg.textContent = products.length === 0
+            ? "Add a product to get a suggestion."
+            : unpurchased.length > 0
+                ? "Everything you want is still cooling off. Check back when a timer ends."
+                : "Everything on your wishlist is purchased.";
         panel.append(msg);
         return;
     }
@@ -1221,7 +1393,7 @@ function renderBuyNext(remaining) {
     });
 
     // Find the best item that fits the remaining budget
-    const fits = sorted.find(function (p) { return p.price <= remaining; });
+    const fits = sorted.find(function (p) { return getBudgetFit(p, remaining).fits; });
 
     if (fits) {
         // Build the "Buy next" suggestion card
@@ -1242,7 +1414,12 @@ function renderBuyNext(remaining) {
 
         const tip = document.createElement("p");
         tip.className = "buy-next-tip";
-        tip.textContent = "Fits your remaining budget this month.";
+        const leftToPay = getAmountLeft(fits);
+        tip.textContent = leftToPay === 0
+            ? "Fully saved. Ready to buy."
+            : fits.savedAmount > 0
+                ? `${formatRupees(leftToPay)} left to pay fits your remaining budget this month.`
+                : "Fits your remaining budget this month.";
 
         row.append(nameEl, priceEl);
         panel.append(row, badge, tip);
@@ -1250,9 +1427,7 @@ function renderBuyNext(remaining) {
     } else {
         // Nothing fits — show the closest item (smallest gap to budget)
         const closest = sorted.reduce(function (best, p) {
-            const gap = p.price - remaining;
-            const bestGap = best.price - remaining;
-            return gap < bestGap ? p : best;
+            return getAmountLeft(p) < getAmountLeft(best) ? p : best;
         });
 
         const msg = document.createElement("p");
@@ -1270,7 +1445,7 @@ function renderBuyNext(remaining) {
         priceEl.className = "buy-next-price";
         priceEl.textContent = formatRupees(closest.price);
 
-        const shortfall = closest.price - remaining;
+        const shortfall = getAmountLeft(closest) - remaining;
         const tip = document.createElement("p");
         tip.className = "buy-next-tip buy-next-tip-short";
         tip.textContent = `Closest fit — ${formatRupees(shortfall)} over your remaining budget.`;
@@ -1422,7 +1597,9 @@ function renderCategorySummary() {
         );
 
         row.addEventListener("click", function () {
-            openCategoryInWishlist(category.value);
+            navigateTo("wishlist", function () {
+                openCategoryInWishlist(category.value);
+            });
         });
 
 
@@ -1657,7 +1834,116 @@ function syncWishlistViewControls() {
 }
 
 
+// Re-renders the list, then glides cards to their new places and
+// gives keyboard focus back to the control that was being used.
 function renderWishlist() {
+    const previousRects = getCardRects();
+    const focused = getFocusedCardControl();
+
+    pruneCardSelections();
+    renderWishlistContent();
+    renderCompareBar();
+
+    animateCardMoves(previousRects);
+    restoreFocusedCardControl(focused);
+}
+
+function getCardRects() {
+    const rects = new Map();
+    for (const card of wishlistItems.querySelectorAll(".wishlist-card")) {
+        const rect = card.getBoundingClientRect();
+        if (rect.width > 0) {
+            rects.set(card.dataset.cardId, rect);
+        }
+    }
+    return rects;
+}
+
+function animateCardMoves(previousRects) {
+    if (previousRects.size === 0 || prefersReducedMotion()) {
+        return;
+    }
+
+    for (const card of wishlistItems.querySelectorAll(".wishlist-card")) {
+        const rect = card.getBoundingClientRect();
+        const before = previousRects.get(card.dataset.cardId);
+
+        if (!before) {
+            if (isRectOnScreen(rect) && !card.classList.contains("is-new")) {
+                card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: "ease" });
+            }
+            continue;
+        }
+
+        const moveX = before.left - rect.left;
+        const moveY = before.top - rect.top;
+        if (
+            (Math.abs(moveX) < 1 && Math.abs(moveY) < 1) ||
+            (!isRectOnScreen(before) && !isRectOnScreen(rect))
+        ) {
+            continue;
+        }
+
+        card.animate(
+            [
+                { transform: `translate(${moveX}px, ${moveY}px)` },
+                { transform: "none" }
+            ],
+            { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+    }
+}
+
+function getFocusedCardControl() {
+    const active = document.activeElement;
+    const card = active && active.closest(".wishlist-card");
+    return card && active.dataset.focusKey
+        ? { cardId: card.dataset.cardId, key: active.dataset.focusKey }
+        : null;
+}
+
+function findCard(productId) {
+    for (const card of wishlistItems.querySelectorAll(".wishlist-card")) {
+        if (card.dataset.cardId === productId) {
+            return card;
+        }
+    }
+    return null;
+}
+
+function restoreFocusedCardControl(focused) {
+    const card = focused && findCard(focused.cardId);
+    if (!card) {
+        return;
+    }
+    const control =
+        card.querySelector(`[data-focus-key="${focused.key}"]`) ||
+        card.querySelector('[data-focus-key="edit"]');
+    control.focus({ preventScroll: true });
+}
+
+function pruneCardSelections() {
+    const wantedIds = new Set();
+    const allIds = new Set();
+    for (const product of products) {
+        allIds.add(product.id);
+        if (!product.purchased) {
+            wantedIds.add(product.id);
+        }
+    }
+    for (const id of [...compareIds]) {
+        if (!wantedIds.has(id)) {
+            compareIds.delete(id);
+        }
+    }
+    for (const id of [...expandedPriceIds]) {
+        if (!allIds.has(id)) {
+            expandedPriceIds.delete(id);
+        }
+    }
+}
+
+function renderWishlistContent() {
 
     syncWishlistViewControls();
 
@@ -1868,6 +2154,8 @@ function createWishlistCardElement(product, remainingBudget) {
                     : ""
             }${isNewCard ? " is-new" : ""}`;
 
+        card.dataset.cardId = product.id;
+
 
         details.className =
             "wishlist-card-details";
@@ -1989,62 +2277,49 @@ function createWishlistCardElement(product, remainingBudget) {
 
 
         // ----------------------------------
-        // AFFORDABILITY BADGE
+        // BADGES (priority, budget fit, target price)
         // ----------------------------------
 
-        // Only show the badge on items not yet purchased
+        const badges = document.createElement("div");
+        badges.className = "wishlist-card-badges";
+        badges.append(priority);
+
+        const extras = document.createElement("div");
+        extras.className = "wishlist-card-extras";
+
+        // Only show planning help on items not yet purchased
         if (!product.purchased) {
 
+            const fit = getBudgetFit(product, remainingBudget);
             const affordBadge = document.createElement("span");
+            affordBadge.className =
+                `afford-badge ${fit.fits ? "afford-fits" : "afford-over"}`;
+            affordBadge.textContent = fit.label;
+            badges.append(affordBadge);
 
-            if (product.price <= remainingBudget) {
-                affordBadge.className = "afford-badge afford-fits";
-                affordBadge.textContent = "Fits this month";
-            } else {
-                const over = product.price - remainingBudget;
-                affordBadge.className = "afford-badge afford-over";
-                affordBadge.textContent = `${formatRupees(over)} over budget`;
+            if (product.targetPrice > 0) {
+                badges.append(createTargetPriceBadge(product));
             }
-
-            details.append(affordBadge);
 
             // "About N months" note for items that cost more than the monthly budget
-            if (product.price > monthlyBudget && monthlyBudget > 0) {
+            const amountLeft = getAmountLeft(product);
+            if (amountLeft > monthlyBudget && monthlyBudget > 0) {
                 const monthsNote = document.createElement("p");
                 monthsNote.className = "months-note";
-                monthsNote.textContent = getMonthsOfBudgetLabel(product.price, false);
-                details.append(monthsNote);
+                monthsNote.textContent = getMonthsOfBudgetLabel(amountLeft, false);
+                extras.append(monthsNote);
             }
+
+            const coolOff = createCoolOffElement(product);
+            if (coolOff) {
+                extras.append(coolOff);
+            }
+
+            extras.append(createSavingsElement(product));
         }
 
-
-        // ----------------------------------
-        // SAVINGS PROGRESS (Batch 4)
-        // ----------------------------------
-
-        // Only show for unpurchased items that have a price > 0
-        if (!product.purchased && product.price > 0) {
-            const savedAmount = product.savedAmount || 0;
-            if (savedAmount > 0) {
-                const pct = Math.min(100, Math.round((savedAmount / product.price) * 100));
-
-                const savingsWrap = document.createElement("div");
-                savingsWrap.className = "savings-progress-wrap";
-
-                const savingsLabel = document.createElement("p");
-                savingsLabel.className = "savings-label";
-                savingsLabel.textContent =
-                    formatRupees(savedAmount) + " saved of " + formatRupees(product.price);
-
-                const savingsBar = document.createElement("progress");
-                savingsBar.className = "savings-bar";
-                savingsBar.max = 100;
-                savingsBar.value = pct;
-                savingsBar.setAttribute("aria-label", "Savings progress");
-
-                savingsWrap.append(savingsLabel, savingsBar);
-                details.append(savingsWrap);
-            }
+        if (expandedPriceIds.has(product.id)) {
+            extras.append(createPricePanel(product));
         }
 
 
@@ -2054,6 +2329,9 @@ function createWishlistCardElement(product, remainingBudget) {
 
         categorySelect.className =
             "wishlist-category";
+
+        categorySelect.dataset.focusKey =
+            "category";
 
 
         categorySelect.setAttribute(
@@ -2155,7 +2433,7 @@ function createWishlistCardElement(product, remainingBudget) {
 
 
         purchaseButton.className =
-            "secondary-button wishlist-purchase-btn";
+            `secondary-button wishlist-purchase-btn${product.purchased ? "" : " is-main-action"}`;
 
         purchaseButton.dataset.productId =
             product.id;
@@ -2164,7 +2442,9 @@ function createWishlistCardElement(product, remainingBudget) {
         purchaseButton.textContent =
             product.purchased
                 ? "Mark as wanted"
-                : "Mark purchased";
+                : getCoolOffStatus(product) === "active"
+                    ? "Buy anyway"
+                    : "Mark purchased";
 
 
         purchaseButton.addEventListener(
@@ -2185,6 +2465,9 @@ function createWishlistCardElement(product, remainingBudget) {
                     product.purchased
                         ? Date.now()
                         : null;
+
+                product.coolOffStartedAt = null;
+                product.coolOffUntil = null;
 
 
                 saveState();
@@ -2241,7 +2524,7 @@ function createWishlistCardElement(product, remainingBudget) {
         details.append(
             name,
             meta,
-            priority,
+            badges,
             notes
         );
 
@@ -2255,6 +2538,7 @@ function createWishlistCardElement(product, remainingBudget) {
         editButton.type = "button";
         editButton.className = "secondary-button";
         editButton.textContent = "Edit";
+        editButton.dataset.focusKey = "edit";
         editButton.setAttribute("aria-label", `Edit ${product.name}`);
         editButton.addEventListener("click", function () {
             openEditModal(product);
@@ -2262,21 +2546,36 @@ function createWishlistCardElement(product, remainingBudget) {
 
         actions.append(
             editButton,
-            purchaseButton,
-            removeButton
+            removeButton,
+            purchaseButton
         );
 
 
-        priceWrap.append(
-            price,
-            workTime
+        const tools = document.createElement("div");
+        tools.className = "wishlist-card-tools";
+        tools.append(
+            categorySelect,
+            createPriceToggle(product)
         );
+        if (!product.purchased) {
+            tools.append(createCompareToggle(product));
+        }
+        tools.append(linkElement);
+
+
+        priceWrap.append(price);
+        const priceTrend = createPriceTrend(product);
+        if (priceTrend) {
+            priceWrap.append(priceTrend);
+        }
+        priceWrap.append(workTime);
 
         card.append(
+            createCategoryIcon(product.category),
             details,
             priceWrap,
-            categorySelect,
-            linkElement,
+            extras,
+            tools,
             actions
         );
 
@@ -3089,6 +3388,7 @@ function showPurchaseStamp(targetRect) {
 
     overlay.append(badge);
     document.body.appendChild(overlay);
+    addConfetti(overlay);
 
     activePurchaseStampOverlay = overlay;
     purchaseStampTimer = setTimeout(removePurchaseStampOverlay, 1600);
@@ -3424,7 +3724,7 @@ function loadSampleData() {
         const date =
             new Date(now.getFullYear(), now.getMonth() - sample.monthsAgo, 1);
 
-        products.push({
+        products.push(sanitizeProduct({
             id: `sample-${index}`,
             name: sample.name,
             url: "https://example.com",
@@ -3438,7 +3738,7 @@ function loadSampleData() {
             createdAt: date.getTime(),
             savedAmount: 0,
             plannedMonth: ""
-        });
+        }, index));
     });
 
     saveState();
@@ -3838,6 +4138,13 @@ function createPlannerItemElement(item, extraNote, allMonths, currentMonthKey) {
         badges.append(readyBadge);
     }
 
+    if (getCoolOffStatus(item.product) === "active") {
+        const coolBadge = document.createElement("span");
+        coolBadge.className = "planner-badge-warning";
+        coolBadge.textContent = "Cooling off";
+        badges.append(coolBadge);
+    }
+
     if (item.isAfterTargetDate) {
         const dateBadge = document.createElement("span");
         dateBadge.className = "planner-badge-warning";
@@ -4115,6 +4422,879 @@ function updatePlannerWorkTimeLabels() {
 
 
 // ------------------------------------------
+// 17c. SHOPPING ANIMATIONS
+// ------------------------------------------
+
+function prefersReducedMotion() {
+    return calcReducedMotion.matches;
+}
+
+const categoryIconPaths = {
+    "electronics": "M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z",
+    "home-appliances": "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
+    "home-living": "M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 11h3v4h12v-4h3v7H3zM6 18v2M18 18v2",
+    "fashion": "M8 4L3 7l2 4 2-1v10h10V10l2 1 2-4-5-3a4 4 0 0 1-8 0z",
+    "books": "M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11",
+    "beauty": "M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z",
+    "sports": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18",
+    "other": "M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7c-2-5-7-4-5 0M12 7c2-5 7-4 5 0"
+};
+
+function createCategoryIcon(categoryValue) {
+    const wrap = document.createElement("span");
+    wrap.className = "category-icon";
+    wrap.setAttribute("aria-hidden", "true");
+
+    const svg = createSvgElement("svg", { width: "22", height: "22", viewBox: "0 0 24 24" });
+    svg.append(createSvgElement("path", {
+        d: categoryIconPaths[getValidatedCategory(categoryValue)],
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.7",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round"
+    }));
+    wrap.append(svg);
+    return wrap;
+}
+
+const moneyAnimations = new WeakMap();
+
+// Counts from the number currently shown up (or down) to the new amount.
+function setAnimatedMoney(element, value) {
+    const state = moneyAnimations.get(element) || { shown: 0, frame: 0, timer: 0 };
+    moneyAnimations.set(element, state);
+    cancelAnimationFrame(state.frame);
+    clearTimeout(state.timer);
+
+    const show = function (amount) {
+        state.shown = amount;
+        element.textContent = formatRupees(amount);
+    };
+
+    if (
+        state.shown === value ||
+        document.hidden ||
+        prefersReducedMotion() ||
+        element.getClientRects().length === 0
+    ) {
+        show(value);
+        return;
+    }
+
+    const from = state.shown;
+    const startedAt = performance.now();
+    const duration = 650;
+
+    const step = function (now) {
+        const progress = Math.min(1, Math.max(0, (now - startedAt) / duration));
+        if (progress === 1) {
+            clearTimeout(state.timer);
+            show(value);
+            return;
+        }
+        show(Math.round(from + (value - from) * (1 - Math.pow(1 - progress, 3))));
+        state.frame = requestAnimationFrame(step);
+    };
+
+    show(from);
+    state.frame = requestAnimationFrame(step);
+    // Browsers pause animation frames in background tabs; always land on the real value.
+    state.timer = setTimeout(function () {
+        cancelAnimationFrame(state.frame);
+        show(value);
+    }, duration + 250);
+}
+
+function renderWishlistTabCount() {
+    const count = products.filter(function (product) {
+        return !product.purchased;
+    }).length;
+    wishlistTabCount.textContent = String(count);
+    wishlistTabCount.hidden = count === 0;
+}
+
+function flyToWishlistTab(startRect, categoryValue) {
+    if (prefersReducedMotion() || document.hidden) {
+        return;
+    }
+
+    const end = wishlistTab.getBoundingClientRect();
+    const startX = isRectOnScreen(startRect)
+        ? startRect.left + startRect.width / 2
+        : window.innerWidth / 2;
+    const startY = isRectOnScreen(startRect)
+        ? startRect.top + startRect.height / 2
+        : window.innerHeight / 2;
+    const moveX = end.left + end.width / 2 - startX;
+    const moveY = end.top + end.height / 2 - startY;
+
+    const flyer = document.createElement("div");
+    flyer.className = "fly-item";
+    flyer.style.left = `${startX}px`;
+    flyer.style.top = `${startY}px`;
+    flyer.append(createCategoryIcon(categoryValue));
+    document.body.append(flyer);
+
+    flyer.animate(
+        [
+            { transform: "translate(-50%, -50%) scale(0.6)", opacity: 0 },
+            { transform: "translate(-50%, -50%) scale(1.15)", opacity: 1, offset: 0.18 },
+            {
+                transform: `translate(calc(-50% + ${moveX * 0.55}px), calc(-50% + ${moveY * 0.75 - 40}px)) scale(1)`,
+                opacity: 1,
+                offset: 0.6
+            },
+            {
+                transform: `translate(calc(-50% + ${moveX}px), calc(-50% + ${moveY}px)) scale(0.3)`,
+                opacity: 0.3
+            }
+        ],
+        { duration: 750, easing: "cubic-bezier(0.4, 0, 0.3, 1)", fill: "forwards" }
+    );
+
+    setTimeout(function () {
+        flyer.remove();
+        wishlistTabCount.animate(
+            [
+                { transform: "scale(1)" },
+                { transform: "scale(1.5)" },
+                { transform: "scale(1)" }
+            ],
+            { duration: 320, easing: "ease-out" }
+        );
+    }, 750);
+}
+
+function addConfetti(overlay) {
+    const pieceCount = 22;
+
+    for (let index = 0; index < pieceCount; index += 1) {
+        const piece = document.createElement("span");
+        piece.className = `confetti-piece confetti-tone-${index % 4}`;
+        overlay.append(piece);
+
+        const angle = (index / pieceCount) * Math.PI * 2 + Math.random() * 0.4;
+        const distance = 80 + Math.random() * 90;
+        const x = Math.cos(angle) * distance;
+        const y = Math.sin(angle) * distance * 0.8 - 30;
+
+        piece.animate(
+            [
+                { transform: "translate(-50%, -50%) scale(0.4)", opacity: 0 },
+                { transform: `translate(${x}px, ${y}px) rotate(${angle * 120}deg)`, opacity: 1, offset: 0.45 },
+                { transform: `translate(${x * 1.15}px, ${y + 110}px) rotate(${angle * 260}deg)`, opacity: 0 }
+            ],
+            { duration: 1150, delay: 180, easing: "cubic-bezier(0.2, 0.7, 0.4, 1)", fill: "both" }
+        );
+    }
+}
+
+
+// ------------------------------------------
+// 17d. COOLING-OFF TIMER & SKIPPED ITEMS
+// ------------------------------------------
+
+let lastActiveCoolOffCount = 0;
+
+// "none", "active" (still waiting) or "done" (time to decide)
+function getCoolOffStatus(product) {
+    if (product.purchased || !Number.isFinite(product.coolOffUntil)) {
+        return "none";
+    }
+    return Date.now() < product.coolOffUntil ? "active" : "done";
+}
+
+function setCoolOff(product, days) {
+    const now = Date.now();
+    product.coolOffStartedAt = days > 0 ? now : null;
+    product.coolOffUntil = days > 0 ? now + days * DAY_MS : null;
+}
+
+function formatTimeLeft(milliseconds) {
+    const minutes = Math.max(1, Math.ceil(milliseconds / 60000));
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    if (days > 0) {
+        return `${days}d ${hours}h left`;
+    }
+    return hours > 0
+        ? `${hours}h ${minutes % 60}m left`
+        : `${minutes}m left`;
+}
+
+function createCardButton(text, className, focusKey, ariaLabel, onClick) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = text;
+    button.dataset.focusKey = focusKey;
+    button.setAttribute("aria-label", ariaLabel);
+    button.addEventListener("click", onClick);
+    return button;
+}
+
+function createCoolOffElement(product) {
+    const status = getCoolOffStatus(product);
+    if (status === "none") {
+        return null;
+    }
+
+    const wrap = document.createElement("div");
+    wrap.className = `cool-off is-${status}`;
+    wrap.dataset.productId = product.id;
+
+    const ring = createSvgElement("svg", {
+        class: "cool-off-ring",
+        width: "42",
+        height: "42",
+        viewBox: "0 0 42 42",
+        "aria-hidden": "true"
+    });
+    ring.append(
+        createSvgElement("circle", { class: "cool-off-track", cx: "21", cy: "21", r: "17" }),
+        createSvgElement("circle", {
+            class: "cool-off-progress",
+            cx: "21",
+            cy: "21",
+            r: "17",
+            pathLength: "1"
+        })
+    );
+
+    const copy = document.createElement("div");
+    copy.className = "cool-off-copy";
+    const title = document.createElement("strong");
+    title.textContent = status === "active" ? "Cooling off" : "Time's up";
+    const detail = document.createElement("span");
+    detail.className = "cool-off-detail";
+    copy.append(title, detail);
+
+    const buttons = document.createElement("div");
+    buttons.className = "cool-off-actions";
+    if (status === "done") {
+        buttons.append(createCardButton(
+            "Still want it",
+            "secondary-button is-main-action",
+            "cool-keep",
+            `Still want ${product.name}`,
+            function () {
+                setCoolOff(product, 0);
+                saveState();
+                render();
+                showAppMessage(`"${product.name}" stays on your wishlist.`);
+            }
+        ));
+    }
+    buttons.append(createCardButton(
+        "Skip it",
+        "secondary-button",
+        "cool-skip",
+        `Skip buying ${product.name}`,
+        function () {
+            skipProduct(product);
+        }
+    ));
+
+    wrap.append(ring, copy, buttons);
+    updateCoolOffElement(wrap, product);
+    return wrap;
+}
+
+function updateCoolOffElement(wrap, product) {
+    const total = product.coolOffUntil - product.coolOffStartedAt;
+    const left = Math.max(0, product.coolOffUntil - Date.now());
+    const share = Math.min(1, left / total);
+
+    wrap.querySelector(".cool-off-progress")
+        .setAttribute("stroke-dashoffset", String(share));
+    wrap.querySelector(".cool-off-detail").textContent =
+        left > 0 ? formatTimeLeft(left) : "Do you still want it?";
+}
+
+function updateCoolOffTimers() {
+    const activeCount = products.filter(function (product) {
+        return getCoolOffStatus(product) === "active";
+    }).length;
+
+    if (activeCount !== lastActiveCoolOffCount) {
+        const active = document.activeElement;
+        const isTypingInCard =
+            active && active.tagName === "INPUT" && active.closest(".wishlist-card");
+        if (!isTypingInCard) {
+            renderBuyNext(getRemainingBudget());
+            renderWishlist();
+            if (activeViewName === "planner") {
+                renderPlanner();
+            }
+            return;
+        }
+    }
+
+    for (const wrap of wishlistItems.querySelectorAll(".cool-off")) {
+        const product = products.find(function (item) {
+            return item.id === wrap.dataset.productId;
+        });
+        if (product && getCoolOffStatus(product) !== "none") {
+            updateCoolOffElement(wrap, product);
+        }
+    }
+}
+
+function skipProduct(product) {
+    const index = products.indexOf(product);
+    if (index === -1) {
+        return;
+    }
+
+    const skipped = {
+        id: `skipped-${Date.now()}-${product.id}`,
+        name: product.name,
+        price: product.price,
+        skippedAt: Date.now()
+    };
+
+    products.splice(index, 1);
+    skippedItems.push(skipped);
+    renderedCardIds.delete(product.id);
+    saveState();
+    render();
+
+    showUndoMessage(
+        `Skipped "${product.name}". ${formatRupees(product.price)} not spent. `,
+        `Undo skipping ${product.name}`,
+        function () {
+            skippedItems = skippedItems.filter(function (item) {
+                return item.id !== skipped.id;
+            });
+            products.splice(index, 0, product);
+            saveState();
+            render();
+            showAppMessage(`"${product.name}" is back on your wishlist.`);
+        }
+    );
+}
+
+let skippedTotalElement = null;
+
+function renderSkippedSummary() {
+    if (skippedItems.length === 0) {
+        skippedTotalElement = null;
+        skippedSummary.textContent = "";
+        const empty = document.createElement("p");
+        empty.className = "muted-copy";
+        empty.textContent =
+            "Add a cooling-off timer to a product. If you skip it, the money you kept shows up here.";
+        skippedSummary.append(empty);
+        return;
+    }
+
+    // Keep the same total element so the amount can count up from its old value
+    if (!skippedTotalElement) {
+        skippedTotalElement = document.createElement("strong");
+        skippedTotalElement.className = "skipped-total";
+    }
+
+    const total = skippedItems.reduce(function (sum, item) {
+        return sum + item.price;
+    }, 0);
+
+    const caption = document.createElement("p");
+    caption.className = "muted-copy";
+    caption.textContent =
+        `from ${skippedItems.length} skipped item${skippedItems.length === 1 ? "" : "s"}`;
+
+    const list = document.createElement("ul");
+    list.className = "skipped-list";
+    for (const item of skippedItems.slice(-3).reverse()) {
+        const row = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = item.name;
+        const price = document.createElement("strong");
+        price.textContent = formatRupees(item.price);
+        row.append(name, price);
+        list.append(row);
+    }
+
+    skippedSummary.replaceChildren(skippedTotalElement, caption, list);
+    setAnimatedMoney(skippedTotalElement, total);
+}
+
+
+// ------------------------------------------
+// 17e. TARGET PRICE & PRICE HISTORY
+// ------------------------------------------
+
+const TARGET_PRICE_ERROR = "Target price must be greater than zero, or left blank.";
+
+// Returns 0 when blank and null when the value is not valid.
+function readTargetPrice(input) {
+    if (input.validity.badInput) {
+        return null;
+    }
+    if (input.value.trim() === "") {
+        return 0;
+    }
+    const value = Number(input.value);
+    return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function changeProductPrice(product, newPrice) {
+    if (product.price === newPrice) {
+        return;
+    }
+    product.price = newPrice;
+    product.priceHistory = product.priceHistory
+        .concat({ price: newPrice, at: Date.now() })
+        .slice(-MAX_PRICE_HISTORY);
+}
+
+function isTargetReached(product) {
+    return product.targetPrice > 0 && product.price <= product.targetPrice;
+}
+
+function createTargetPriceBadge(product) {
+    const reached = isTargetReached(product);
+    const badge = document.createElement("span");
+    badge.className = `target-badge${reached ? " is-reached" : ""}`;
+    badge.textContent = reached
+        ? "Target reached"
+        : `Target price ${formatRupees(product.targetPrice)}`;
+    return badge;
+}
+
+function createPriceTrend(product) {
+    const difference = product.price - product.priceHistory[0].price;
+    if (product.priceHistory.length < 2 || difference === 0) {
+        return null;
+    }
+    const trend = document.createElement("p");
+    trend.className = `price-trend ${difference < 0 ? "is-drop" : "is-rise"}`;
+    trend.textContent =
+        `${difference < 0 ? "▼" : "▲"} ${formatRupees(Math.abs(difference))} ${difference < 0 ? "less" : "more"}`;
+    trend.title = "Compared with the first price you saved";
+    return trend;
+}
+
+function createPriceToggle(product) {
+    const isOpen = expandedPriceIds.has(product.id);
+    const button = createCardButton(
+        "Price history",
+        `secondary-button card-toggle${isOpen ? " is-active" : ""}`,
+        "price-toggle",
+        `Price history for ${product.name}`,
+        function () {
+            if (expandedPriceIds.has(product.id)) {
+                expandedPriceIds.delete(product.id);
+            } else {
+                expandedPriceIds.add(product.id);
+            }
+            renderWishlist();
+        }
+    );
+    button.setAttribute("aria-expanded", String(isOpen));
+    return button;
+}
+
+function createSparkline(product) {
+    const history = product.priceHistory;
+    const width = 300;
+    const height = 70;
+    const pad = 8;
+    const prices = history.map(function (entry) { return entry.price; });
+    const levels = product.targetPrice > 0 ? prices.concat(product.targetPrice) : prices;
+    const lowest = Math.min(...levels);
+    const range = Math.max(...levels) - lowest || 1;
+    const xFor = function (index) {
+        return pad + ((width - pad * 2) * index) / (history.length - 1);
+    };
+    const yFor = function (price) {
+        return height - pad - ((price - lowest) / range) * (height - pad * 2);
+    };
+
+    const svg = createSvgElement("svg", {
+        class: "price-sparkline",
+        viewBox: `0 0 ${width} ${height}`,
+        role: "img",
+        "aria-label":
+            `Price went from ${formatRupees(prices[0])} to ${formatRupees(product.price)} over ${history.length} recorded prices`
+    });
+
+    if (product.targetPrice > 0) {
+        svg.append(createSvgElement("line", {
+            class: "price-target-line",
+            x1: pad,
+            x2: width - pad,
+            y1: yFor(product.targetPrice),
+            y2: yFor(product.targetPrice)
+        }));
+    }
+
+    svg.append(createSvgElement("polyline", {
+        class: "price-line",
+        points: history.map(function (entry, index) {
+            return `${xFor(index)},${yFor(entry.price)}`;
+        }).join(" ")
+    }));
+
+    history.forEach(function (entry, index) {
+        const dot = createSvgElement("circle", {
+            class: "price-dot",
+            cx: xFor(index),
+            cy: yFor(entry.price),
+            r: index === history.length - 1 ? 4.5 : 3
+        });
+        const title = createSvgElement("title");
+        title.textContent =
+            `${new Date(entry.at).toLocaleDateString("en-IN")}: ${formatRupees(entry.price)}`;
+        dot.append(title);
+        svg.append(dot);
+    });
+
+    return svg;
+}
+
+function createPricePanel(product) {
+    const panel = document.createElement("div");
+    panel.className = "price-panel";
+
+    const prices = product.priceHistory.map(function (entry) { return entry.price; });
+
+    if (prices.length > 1) {
+        panel.append(createSparkline(product));
+    }
+
+    const summary = document.createElement("p");
+    summary.className = "price-panel-summary";
+    summary.textContent = prices.length > 1
+        ? `Lowest ${formatRupees(Math.min(...prices))} · Highest ${formatRupees(Math.max(...prices))}`
+        : "No price changes yet. Record a new price when you see one.";
+    panel.append(summary);
+
+    if (product.purchased) {
+        return panel;
+    }
+
+    const form = document.createElement("form");
+    form.className = "price-panel-form";
+    form.noValidate = true;
+
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "0.01";
+    input.placeholder = "New price";
+    input.dataset.focusKey = "price-input";
+    input.setAttribute("aria-label", `New price for ${product.name}`);
+
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "secondary-button";
+    submit.dataset.focusKey = "price-submit";
+    submit.textContent = "Record price";
+
+    form.append(input, submit);
+    form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        recordNewPrice(product, Number(input.value));
+    });
+    panel.append(form);
+    return panel;
+}
+
+function recordNewPrice(product, newPrice) {
+    if (!Number.isFinite(newPrice) || newPrice <= 0) {
+        showAppMessage("Enter a price greater than zero.");
+        return;
+    }
+    if (newPrice === product.price) {
+        showAppMessage("That is already the current price.");
+        return;
+    }
+
+    const oldPrice = product.price;
+    const oldHistory = product.priceHistory;
+    const difference = newPrice - oldPrice;
+
+    changeProductPrice(product, newPrice);
+    saveState();
+    render();
+
+    showUndoMessage(
+        `"${product.name}" is now ${formatRupees(newPrice)} (${formatRupees(Math.abs(difference))} ${difference < 0 ? "less" : "more"}).${isTargetReached(product) ? " Target reached!" : ""} `,
+        `Undo price change for ${product.name}`,
+        function () {
+            product.price = oldPrice;
+            product.priceHistory = oldHistory;
+            saveState();
+            render();
+            showAppMessage(`"${product.name}" is back to ${formatRupees(oldPrice)}.`);
+        }
+    );
+}
+
+
+// ------------------------------------------
+// 17f. QUICK SAVINGS
+// ------------------------------------------
+
+function getSavedPercent(product) {
+    return Math.min(100, Math.round(((product.savedAmount || 0) / product.price) * 100));
+}
+
+function createSavingsElement(product) {
+    const wrap = document.createElement("div");
+    wrap.className = "savings-progress-wrap";
+
+    const label = document.createElement("p");
+    label.className = "savings-label";
+    label.textContent =
+        `${formatRupees(product.savedAmount)} saved of ${formatRupees(product.price)}`;
+
+    const bar = document.createElement("progress");
+    bar.className = "savings-bar";
+    bar.max = 100;
+    bar.value = getSavedPercent(product);
+    bar.setAttribute("aria-label", `Savings progress for ${product.name}`);
+
+    wrap.append(label, bar);
+
+    if (getAmountLeft(product) > 0) {
+        const chips = document.createElement("div");
+        chips.className = "savings-chips";
+        for (const amount of QUICK_SAVE_AMOUNTS) {
+            chips.append(createCardButton(
+                `+${formatRupees(amount)}`,
+                "savings-chip",
+                `save-${amount}`,
+                `Add ${formatRupees(amount)} to savings for ${product.name}`,
+                function () {
+                    addSavings(product, amount);
+                }
+            ));
+        }
+        wrap.append(chips);
+    }
+
+    return wrap;
+}
+
+function addSavings(product, amount) {
+    const previousPercent = getSavedPercent(product);
+    const added = Math.min(amount, getAmountLeft(product));
+    if (added <= 0) {
+        return;
+    }
+
+    product.savedAmount = roundCalcNumber(product.savedAmount + added);
+    saveState();
+    render();
+
+    // Grow the rebuilt bar from its old value
+    const card = findCard(product.id);
+    const bar = card && card.querySelector(".savings-bar");
+    if (bar && !prefersReducedMotion()) {
+        const newPercent = bar.value;
+        bar.value = previousPercent;
+        bar.getBoundingClientRect(); // apply the old width before changing it
+        bar.value = newPercent;
+    }
+
+    showUndoMessage(
+        getAmountLeft(product) === 0
+            ? `"${product.name}" is fully saved. Ready to buy! `
+            : `Added ${formatRupees(added)} to "${product.name}". `,
+        `Undo adding ${formatRupees(added)} to ${product.name}`,
+        function () {
+            product.savedAmount = Math.max(0, roundCalcNumber(product.savedAmount - added));
+            saveState();
+            render();
+            showAppMessage(`${formatRupees(added)} taken back out of "${product.name}".`);
+        }
+    );
+}
+
+
+// ------------------------------------------
+// 17g. COMPARE PRODUCTS
+// ------------------------------------------
+
+function createCompareToggle(product) {
+    const isSelected = compareIds.has(product.id);
+    const button = createCardButton(
+        isSelected ? "Comparing" : "Compare",
+        `secondary-button card-toggle${isSelected ? " is-active" : ""}`,
+        "compare",
+        `Compare ${product.name}`,
+        function () {
+            if (compareIds.has(product.id)) {
+                compareIds.delete(product.id);
+            } else if (compareIds.size >= MAX_COMPARE_ITEMS) {
+                showAppMessage(`You can compare up to ${MAX_COMPARE_ITEMS} products at once.`);
+                return;
+            } else {
+                compareIds.add(product.id);
+            }
+            renderWishlist();
+        }
+    );
+    button.setAttribute("aria-pressed", String(isSelected));
+    return button;
+}
+
+function renderCompareBar() {
+    const count = compareIds.size;
+    const isVisible = count > 0 && activeViewName === "wishlist";
+
+    compareBar.hidden = !isVisible;
+    document.body.classList.toggle("compare-active", isVisible);
+    compareBarText.textContent = count === 1
+        ? "1 selected. Pick one more."
+        : `${count} selected`;
+    compareOpenButton.disabled = count < 2;
+}
+
+function clearCompare() {
+    compareIds.clear();
+    renderWishlist();
+}
+
+function renderCompareTable() {
+    const items = products.filter(function (product) {
+        return compareIds.has(product.id);
+    });
+    const remaining = getRemainingBudget();
+    const cheapest = Math.min(...items.map(function (item) { return item.price; }));
+    const leastLeft = Math.min(...items.map(getAmountLeft));
+    const isTie = function (getValue) {
+        return new Set(items.map(getValue)).size === 1;
+    };
+    const priceTie = isTie(function (item) { return item.price; });
+    const leftTie = isTie(getAmountLeft);
+
+    const rows = [
+        {
+            label: "Price",
+            value: function (item) { return formatRupees(item.price); },
+            isBest: function (item) { return !priceTie && item.price === cheapest; }
+        },
+        {
+            label: "Left to pay",
+            value: function (item) { return formatRupees(getAmountLeft(item)); },
+            isBest: function (item) { return !leftTie && getAmountLeft(item) === leastLeft; }
+        },
+        {
+            label: "This month",
+            value: function (item) { return getBudgetFit(item, remaining).label; }
+        },
+        { label: "Priority", value: function (item) { return item.priority; } },
+        { label: "Category", value: function (item) { return getCategoryLabel(item.category); } },
+        {
+            label: "Target price",
+            value: function (item) {
+                if (item.targetPrice === 0) { return "Not set"; }
+                return isTargetReached(item)
+                    ? `${formatRupees(item.targetPrice)} (reached)`
+                    : formatRupees(item.targetPrice);
+            }
+        },
+        {
+            label: "Lowest seen",
+            value: function (item) {
+                return formatRupees(Math.min(...item.priceHistory.map(function (entry) {
+                    return entry.price;
+                })));
+            }
+        },
+        {
+            label: "Cooling off",
+            value: function (item) {
+                const status = getCoolOffStatus(item);
+                if (status === "none") { return "No timer"; }
+                return status === "active"
+                    ? formatTimeLeft(item.coolOffUntil - Date.now())
+                    : "Time to decide";
+            }
+        },
+        { label: "Notes", value: function (item) { return item.notes || "None"; } }
+    ];
+
+    if (getWorkTimeLabel(cheapest) !== "") {
+        rows.splice(2, 0, {
+            label: "Work time",
+            value: function (item) { return getWorkTimeLabel(item.price); }
+        });
+    }
+
+    const table = document.createElement("table");
+    table.className = "compare-table";
+
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const corner = document.createElement("td");
+    headRow.append(corner);
+    for (const item of items) {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        const name = document.createElement("span");
+        name.textContent = item.name;
+        cell.append(createCategoryIcon(item.category), name);
+        headRow.append(cell);
+    }
+    head.append(headRow);
+
+    const body = document.createElement("tbody");
+    for (const row of rows) {
+        const rowElement = document.createElement("tr");
+        const label = document.createElement("th");
+        label.scope = "row";
+        label.textContent = row.label;
+        rowElement.append(label);
+
+        for (const item of items) {
+            const cell = document.createElement("td");
+            cell.textContent = row.value(item);
+            if (row.isBest && row.isBest(item)) {
+                cell.className = "is-best";
+                const best = document.createElement("span");
+                best.className = "compare-best";
+                best.textContent = "Lowest";
+                cell.append(best);
+            }
+            rowElement.append(cell);
+        }
+        body.append(rowElement);
+    }
+
+    table.append(head, body);
+    compareContent.replaceChildren(table);
+}
+
+compareOpenButton.addEventListener("click", function () {
+    if (compareIds.size < 2) {
+        return;
+    }
+    renderCompareTable();
+    compareModal.showModal();
+});
+
+compareClearButton.addEventListener("click", function () {
+    clearCompare();
+    searchInput.focus({ preventScroll: true });
+});
+
+compareModalClose.addEventListener("click", function () {
+    compareModal.close();
+});
+
+compareModal.addEventListener("click", function (event) {
+    if (event.target === compareModal) {
+        compareModal.close();
+    }
+});
+
+
+// ------------------------------------------
 // 18. RENDER EVERYTHING
 // ------------------------------------------
 
@@ -4226,9 +5406,9 @@ for (const tab of viewTabs) {
         "click",
         function () {
 
-            showView(
-                tab.dataset.view
-            );
+            navigateTo(tab.dataset.view, function () {
+                showView(tab.dataset.view);
+            });
         }
     );
 }
@@ -4249,9 +5429,9 @@ for (
         "click",
         function () {
 
-            showView(
-                button.dataset.openView
-            );
+            navigateTo(button.dataset.openView, function () {
+                showView(button.dataset.openView);
+            });
         }
     );
 }
@@ -4267,7 +5447,9 @@ brandLink.addEventListener(
 
         event.preventDefault();
 
-        showView("dashboard");
+        navigateTo("dashboard", function () {
+            showView("dashboard");
+        });
     }
 );
 
@@ -4405,7 +5587,7 @@ budgetForm.addEventListener(
 
         saveState();
 
-        renderDashboard();
+        render();
 
 
         showAppMessage(
@@ -4539,6 +5721,18 @@ productForm.addEventListener(
         }
 
 
+        const targetPrice = readTargetPrice(productTargetPriceInput);
+
+        if (targetPrice === null) {
+
+            showFormMessage(TARGET_PRICE_ERROR);
+
+            productTargetPriceInput.focus();
+
+            return;
+        }
+
+
         // ------------------------------
         // DUPLICATE CHECK
         // ------------------------------
@@ -4571,6 +5765,9 @@ productForm.addEventListener(
         // ------------------------------
         // CREATE PRODUCT
         // ------------------------------
+
+        const createdAt = Date.now();
+        const coolOffDays = Number(productCoolOffInput.value);
 
         const newProduct = {
 
@@ -4608,14 +5805,29 @@ productForm.addEventListener(
                 null,
 
             createdAt:
-                Date.now(),
+                createdAt,
 
             savedAmount:
                 0,
 
             plannedMonth:
-                ""
+                "",
+
+            coolOffStartedAt:
+                coolOffDays > 0 ? createdAt : null,
+
+            coolOffUntil:
+                coolOffDays > 0 ? createdAt + coolOffDays * DAY_MS : null,
+
+            targetPrice:
+                targetPrice,
+
+            priceHistory:
+                [{ price: price, at: createdAt }]
         };
+
+        const submitButtonRect =
+            productForm.querySelector(".primary-button").getBoundingClientRect();
 
 
         // ------------------------------
@@ -4659,6 +5871,10 @@ productForm.addEventListener(
             "wishlist"
         );
 
+        window.scrollTo(0, 0);
+
+        flyToWishlistTab(submitButtonRect, newProduct.category);
+
 
         showAppMessage(
             `"${name}" was added to your wishlist.`
@@ -4688,6 +5904,14 @@ function openEditModal(product) {
     if (editSavedAmountInput) {
         editSavedAmountInput.value = String(product.savedAmount || 0);
     }
+    editTargetPriceInput.value =
+        product.targetPrice > 0 ? String(product.targetPrice) : "";
+    editCoolOffInput.value = "keep";
+    editCoolOffInput.disabled = product.purchased;
+    editCoolOffInput.options[0].textContent =
+        getCoolOffStatus(product) === "active"
+            ? `Keep current (${formatTimeLeft(product.coolOffUntil - Date.now())})`
+            : "Keep as it is";
     editFormMessage.textContent = "";
 
     editModal.showModal();
@@ -4762,6 +5986,13 @@ editForm.addEventListener("submit", function (event) {
         return;
     }
 
+    const targetPrice = readTargetPrice(editTargetPriceInput);
+    if (targetPrice === null) {
+        editFormMessage.textContent = TARGET_PRICE_ERROR;
+        editTargetPriceInput.focus();
+        return;
+    }
+
     // Duplicate name check — allow the same name as the item being edited
     const duplicate = products.some(function (p) {
         return p.id !== editingProduct.id &&
@@ -4776,7 +6007,11 @@ editForm.addEventListener("submit", function (event) {
     // --- Apply changes in-place ---
     editingProduct.name       = name;
     editingProduct.url        = parsedUrl.href;
-    editingProduct.price      = price;
+    changeProductPrice(editingProduct, price);
+    editingProduct.targetPrice = targetPrice;
+    if (!editingProduct.purchased && editCoolOffInput.value !== "keep") {
+        setCoolOff(editingProduct, Number(editCoolOffInput.value));
+    }
     editingProduct.category   = category;
     editingProduct.priority   = priority;
     editingProduct.notes      = notes;
@@ -4806,14 +6041,14 @@ function clearUndoMessage() {
     appMessage.style.pointerEvents = "";
 }
 
-function showUndoMessage(messageText, undoAriaLabel, onUndo) {
+function showUndoMessage(messageText, undoAriaLabel, onUndo, duration = 5000) {
     clearTimeout(messageTimer);
     clearTimeout(undoTimer);
     activeUndoAction = onUndo;
     appMessage.textContent = "";
 
     const msgText = document.createElement("span");
-    msgText.textContent = messageText;
+    msgText.textContent = withSaveWarning(messageText);
 
     const undoBtn = document.createElement("button");
     undoBtn.className = "undo-button";
@@ -4837,7 +6072,7 @@ function showUndoMessage(messageText, undoAriaLabel, onUndo) {
     appMessage.style.pointerEvents = "auto";
     updateAppMessagePlacement();
 
-    undoTimer = setTimeout(clearUndoMessage, 5000);
+    undoTimer = setTimeout(clearUndoMessage, duration);
 }
 
 function removeProductWithUndo(productId, productName) {
@@ -4877,12 +6112,9 @@ function removeProductWithUndo(productId, productName) {
 
 function exportData() {
     const state = JSON.stringify(
-        {
-            products: products,
-            monthlyBudget: monthlyBudget,
-            monthlyIncome: monthlyIncome,
+        Object.assign(buildStateSnapshot(), {
             features: validateFeatureSettings(featureSettings)
-        },
+        }),
         null,
         2
     );
@@ -4922,61 +6154,75 @@ function importData(file) {
             return;
         }
 
-        if (
-            Number.isFinite(state.monthlyBudget) &&
-            state.monthlyBudget > 0
-        ) {
-            monthlyBudget = state.monthlyBudget;
-        }
-
-        const imported = state.products
-            .filter(function (product) {
+        const imported = sanitizeProducts(
+            state.products.filter(function (product) {
                 return (
                     product &&
-                    typeof product.name === "string" && product.name.trim() !== "" &&
-                    typeof product.url  === "string" &&
-                    Number.isFinite(product.price)  && product.price > 0
+                    typeof product.name === "string" &&
+                    product.name.trim() !== ""
                 );
             })
-            .map(function (product, index) {
-                return {
-                    id:         product.id || `imported-${Date.now()}-${index}`,
-                    name:       product.name,
-                    url:        product.url,
-                    price:      product.price,
-                    category:   categories.some(function (c) { return c.value === product.category; })
-                                    ? product.category : "other",
-                    priority:   ["High", "Medium", "Low"].includes(product.priority)
-                                    ? product.priority : "Medium",
-                    notes:      typeof product.notes === "string" ? product.notes : "",
-                    targetDate: typeof product.targetDate === "string" ? product.targetDate : "",
-                    purchased:  product.purchased === true,
-                    purchasedAt: Number.isFinite(product.purchasedAt) ? product.purchasedAt : null,
-                    createdAt:  Number.isFinite(product.createdAt) ? product.createdAt : Date.now(),
-                    savedAmount: Number.isFinite(product.savedAmount) && product.savedAmount >= 0
-                                     ? product.savedAmount : 0,
-                    plannedMonth: sanitizePlannedMonth(product.plannedMonth)
-                };
-            });
+        );
 
         if (imported.length === 0) {
             showAppMessage("Import failed: no valid products found in file.");
             return;
         }
 
-        // Replace current data and persist
-        products = imported;
-        monthlyIncome = sanitizeMonthlyIncome(state.monthlyIncome);
-        if (state.features !== undefined) {
-            featureSettings = validateFeatureSettings(state.features);
-            saveFeatureSettings();
-            syncFeaturesMenuUI();
+        const importedLabel =
+            `${imported.length} product${imported.length === 1 ? "" : "s"}`;
+
+        if (
+            products.length > 0 &&
+            !window.confirm(
+                `Replace your current wishlist (${products.length} item${products.length === 1 ? "" : "s"}) with ${importedLabel} from this file?`
+            )
+        ) {
+            showAppMessage("Import cancelled. Your wishlist was not changed.");
+            return;
         }
-        renderedCardIds.clear();
-        saveState();
-        render();
-        applyAllFeatures();
-        showAppMessage(`Imported ${imported.length} product${imported.length === 1 ? "" : "s"} successfully.`);
+
+        const previous = Object.assign(buildStateSnapshot(), {
+            features: validateFeatureSettings(featureSettings)
+        });
+
+        const applyData = function (data) {
+            products = data.products;
+            monthlyBudget = data.monthlyBudget;
+            monthlyIncome = data.monthlyIncome;
+            skippedItems = data.skippedItems;
+            if (data.features !== undefined) {
+                featureSettings = validateFeatureSettings(data.features);
+                saveFeatureSettings();
+                syncFeaturesMenuUI();
+            }
+            renderedCardIds.clear();
+            saveState();
+            render();
+            applyAllFeatures();
+        };
+
+        // Replace current data and persist
+        applyData({
+            products: imported,
+            monthlyBudget:
+                Number.isFinite(state.monthlyBudget) && state.monthlyBudget > 0
+                    ? state.monthlyBudget
+                    : monthlyBudget,
+            monthlyIncome: sanitizeMonthlyIncome(state.monthlyIncome),
+            skippedItems: sanitizeSkippedItems(state.skippedItems),
+            features: state.features
+        });
+
+        showUndoMessage(
+            `Imported ${importedLabel}. `,
+            "Undo import",
+            function () {
+                applyData(previous);
+                showAppMessage("Import undone. Your previous wishlist is back.");
+            },
+            12000
+        );
     });
 
     reader.addEventListener("error", function () {
@@ -6277,7 +7523,20 @@ if (featuresToggle && featuresMenu) {
     });
 }
 
+let chartResizeTimer = null;
+
 window.addEventListener("resize", function () {
+    clearTimeout(chartResizeTimer);
+    chartResizeTimer = setTimeout(function () {
+        const drawnChart = chartArea.querySelector(".spending-chart");
+        if (
+            activeViewName === "dashboard" &&
+            drawnChart &&
+            Math.abs(drawnChart.viewBox.baseVal.width - chartArea.getBoundingClientRect().width) > 1
+        ) {
+            renderChart();
+        }
+    }, 150);
     if (calcState.open && isFeatureEnabled("calculator")) {
         syncCalcMinimizedState();
         applyCalcPosition();
@@ -6300,3 +7559,16 @@ renderCalcHistory();
 renderCalcDisplay();
 applyAllFeatures();
 showView("dashboard");
+
+// Entrance animations play once on load, not on every tab change.
+document.body.classList.add("is-booting");
+setTimeout(function () {
+    document.body.classList.remove("is-booting");
+}, 900);
+
+setInterval(updateCoolOffTimers, 30000);
+document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) {
+        updateCoolOffTimers();
+    }
+});
