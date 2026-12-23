@@ -1608,6 +1608,7 @@ function renderCategorySummary() {
 
         row.addEventListener("click", function () {
             navigateTo("wishlist", function () {
+                playCategoryScene(category.value);
                 openCategoryInWishlist(category.value);
             });
         });
@@ -4470,50 +4471,174 @@ function createCategoryIcon(categoryValue) {
 
 const moneyAnimations = new WeakMap();
 
-// Counts from the number currently shown up (or down) to the new amount.
-function setAnimatedMoney(element, value) {
-    const state = moneyAnimations.get(element) || { shown: 0, frame: 0, timer: 0 };
-    moneyAnimations.set(element, state);
-    cancelAnimationFrame(state.frame);
-    clearTimeout(state.timer);
+const MONEY_ROLL_MS = 900;
 
-    const show = function (amount) {
-        state.shown = amount;
-        element.textContent = formatRupees(amount);
-    };
+// Rolls the digits like a meter from the amount currently shown to the new one.
+function setAnimatedMoney(element, value) {
+    const state = moneyAnimations.get(element) || { shown: 0, timer: 0 };
+    const from = state.shown;
+    const isRolling = state.timer !== 0;
+    moneyAnimations.set(element, state);
+
+    // Same target as before: let a running roll finish
+    if (from === value && isRolling) {
+        return;
+    }
+
+    clearTimeout(state.timer);
+    state.timer = 0;
+    state.shown = value;
 
     if (
-        state.shown === value ||
+        from === value ||
         document.hidden ||
         prefersReducedMotion() ||
         element.getClientRects().length === 0
     ) {
-        show(value);
+        element.textContent = formatRupees(value);
         return;
     }
 
-    const from = state.shown;
-    const startedAt = performance.now();
-    const duration = 650;
-
-    const step = function (now) {
-        const progress = Math.min(1, Math.max(0, (now - startedAt) / duration));
-        if (progress === 1) {
-            clearTimeout(state.timer);
-            show(value);
-            return;
-        }
-        show(Math.round(from + (value - from) * (1 - Math.pow(1 - progress, 3))));
-        state.frame = requestAnimationFrame(step);
-    };
-
-    show(from);
-    state.frame = requestAnimationFrame(step);
-    // Browsers pause animation frames in background tabs; always land on the real value.
+    element.replaceChildren(...createMoneyRoll(from, value));
+    // The plain text always returns, even if the browser pauses the animation
     state.timer = setTimeout(function () {
-        cancelAnimationFrame(state.frame);
-        show(value);
-    }, duration + 250);
+        state.timer = 0;
+        element.textContent = formatRupees(value);
+    }, MONEY_ROLL_MS + 100);
+}
+
+function createMoneyRoll(from, value) {
+    const finalText = formatRupees(value);
+    const oldDigits = formatRupees(from).replace(/\D/g, "");
+    const digitCount = finalText.replace(/\D/g, "").length;
+    const isIncrease = value > from;
+    let digitIndex = 0;
+
+    const spoken = document.createElement("span");
+    spoken.className = "sr-only";
+    spoken.textContent = finalText;
+
+    const roll = document.createElement("span");
+    roll.setAttribute("aria-hidden", "true");
+
+    for (const character of finalText) {
+        if (character < "0" || character > "9") {
+            roll.append(character);
+            continue;
+        }
+
+        // Line digits up from the right: ones with ones, tens with tens
+        const placeFromRight = digitCount - digitIndex;
+        const oldDigit = Number(oldDigits.charAt(oldDigits.length - placeFromRight) || 0);
+        const newDigit = Number(character);
+        digitIndex += 1;
+
+        const column = document.createElement("span");
+        column.className = "money-digit";
+        const resting = document.createElement("span");
+        resting.textContent = character;
+        column.append(resting);
+        roll.append(column);
+
+        if (oldDigit === newDigit) {
+            continue;
+        }
+
+        // One extra full turn, so even a small change is easy to notice
+        const steps = 10 + (isIncrease ? newDigit - oldDigit + 10 : oldDigit - newDigit + 10) % 10;
+        const strip = document.createElement("span");
+        strip.className = "money-digit-strip";
+        for (let step = 0; step <= steps; step += 1) {
+            const digit = document.createElement("span");
+            digit.textContent = String((oldDigit + (isIncrease ? step : 20 - step)) % 10);
+            if (isIncrease) {
+                strip.append(digit);
+            } else {
+                strip.prepend(digit);
+            }
+        }
+        resting.style.visibility = "hidden";
+        column.append(strip);
+
+        const farEnd = `translateY(-${steps / (steps + 1) * 100}%)`;
+        strip.animate(
+            [
+                { transform: isIncrease ? "translateY(0)" : farEnd },
+                { transform: isIncrease ? farEnd : "translateY(0)" }
+            ],
+            {
+                duration: MONEY_ROLL_MS - 250 + 250 * digitIndex / digitCount,
+                easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+                fill: "both"
+            }
+        );
+    }
+
+    return [spoken, roll];
+}
+
+// Rolls the price on a wishlist card after it was changed.
+function rollCardPrice(product, oldPrice) {
+    const card = findCard(product.id);
+    const price = card ? card.querySelector(".wishlist-card-price") : null;
+    if (!price || oldPrice === product.price) {
+        return;
+    }
+    moneyAnimations.set(price, { shown: oldPrice, timer: 0 });
+    setAnimatedMoney(price, product.price);
+}
+
+// A heart that pops with small dots flying out of it.
+function burstHeart(rect) {
+    if (prefersReducedMotion() || document.hidden || !isRectOnScreen(rect)) {
+        return;
+    }
+
+    const burst = document.createElement("div");
+    burst.className = "heart-burst";
+    burst.setAttribute("aria-hidden", "true");
+    burst.style.left = `${rect.left + rect.width / 2}px`;
+    burst.style.top = `${rect.top + rect.height / 2}px`;
+
+    const heart = createSvgElement("svg", { width: "56", height: "56", viewBox: "0 0 24 24" });
+    heart.append(createSvgElement("path", {
+        d: "M12 20.5C5.5 15.8 3 12.4 3 8.9A4.9 4.9 0 0 1 12 6.2a4.9 4.9 0 0 1 9 2.7c0 3.5-2.5 6.9-9 11.6z",
+        fill: "currentColor"
+    }));
+    burst.append(heart);
+    document.body.append(burst);
+
+    heart.animate(
+        [
+            { transform: "scale(0)", opacity: 0 },
+            { transform: "scale(1.35)", opacity: 1, offset: 0.35 },
+            { transform: "scale(1)", opacity: 1, offset: 0.6 },
+            { transform: "scale(0.7)", opacity: 0 }
+        ],
+        { duration: 900, easing: "ease-out", fill: "both" }
+    );
+
+    const dotCount = 10;
+    for (let index = 0; index < dotCount; index += 1) {
+        const angle = (index / dotCount) * Math.PI * 2;
+        const dot = document.createElement("span");
+        burst.append(dot);
+        dot.animate(
+            [
+                { transform: "scale(0)", opacity: 0 },
+                { opacity: 1, offset: 0.25 },
+                {
+                    transform: `translate(${Math.cos(angle) * 62}px, ${Math.sin(angle) * 62}px) scale(1)`,
+                    opacity: 0
+                }
+            ],
+            { duration: 700, delay: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" }
+        );
+    }
+
+    setTimeout(function () {
+        burst.remove();
+    }, 950);
 }
 
 function renderWishlistTabCount() {
@@ -4573,6 +4698,7 @@ function flyToWishlistTab(startRect, categoryValue) {
             ],
             { duration: 320, easing: "ease-out" }
         );
+        burstHeart(wishlistTab.getBoundingClientRect());
     }, 750);
 }
 
@@ -5029,6 +5155,7 @@ function recordNewPrice(product, newPrice) {
     changeProductPrice(product, newPrice);
     saveState();
     render();
+    rollCardPrice(product, oldPrice);
 
     showUndoMessage(
         `"${product.name}" is now ${formatRupees(newPrice)} (${formatRupees(Math.abs(difference))} ${difference < 0 ? "less" : "more"}).${isTargetReached(product) ? " Target reached!" : ""} `,
@@ -5038,6 +5165,7 @@ function recordNewPrice(product, newPrice) {
             product.priceHistory = oldHistory;
             saveState();
             render();
+            rollCardPrice(product, newPrice);
             showAppMessage(`"${product.name}" is back to ${formatRupees(oldPrice)}.`);
         }
     );
@@ -6022,6 +6150,8 @@ editForm.addEventListener("submit", function (event) {
     // --- Apply changes in-place ---
     editingProduct.name       = name;
     editingProduct.url        = parsedUrl.href;
+    const editedProduct = editingProduct;
+    const oldPrice = editingProduct.price;
     changeProductPrice(editingProduct, price);
     editingProduct.targetPrice = targetPrice;
     if (!editingProduct.purchased && editCoolOffInput.value !== "keep") {
@@ -6038,6 +6168,7 @@ editForm.addEventListener("submit", function (event) {
     saveState();
     render();
     closeEditModal();
+    rollCardPrice(editedProduct, oldPrice);
     showAppMessage(`"${name}" was updated.`);
 });
 
@@ -7201,6 +7332,13 @@ const featureList = [
         description: "Show the Planner tab in the top navigation bar.",
         defaultOn: true,
         onChange: applyPlannerTabFeature
+    },
+    {
+        id: "category-scenes",
+        label: "Category effects",
+        description: "Play a short effect the first time you open a category.",
+        defaultOn: true,
+        onChange: applyCategoryScenesFeature
     }
 ];
 
@@ -8056,6 +8194,7 @@ async function startSession(data) {
     setSession(data);
     try {
         await adoptAccountData();
+        refreshGiftCount();
     } catch (error) {
         session = null;
         writeStoredJson(sessionStorageKey, null);
@@ -8215,6 +8354,9 @@ function openAccountModal(mode) {
 }
 
 function updateAccountUI() {
+    if (!session) {
+        showGiftCount(0);
+    }
     accountToggle.textContent = "";
     accountToggle.classList.toggle("is-logged-in", Boolean(session));
 
@@ -8443,6 +8585,7 @@ async function startAccounts() {
 
     try {
         await adoptAccountData();
+        refreshGiftCount();
     } catch (error) {
         console.error("Unable to load the account wishlist:", error);
         showAppMessage(getAccountErrorText(error));
@@ -8452,6 +8595,7 @@ async function startAccounts() {
 function syncWhenBack() {
     if (session && !document.hidden && (syncMeta.dirty || Date.now() - lastSyncAt > 15000)) {
         syncNow();
+        refreshGiftCount();
     }
 }
 
@@ -8964,7 +9108,7 @@ shareDownloadButton.addEventListener("click", function () {
 shareStopButton.addEventListener("click", async function () {
     if (
         isShareBusy ||
-        !window.confirm("Stop sharing? This QR code and link will stop working for everyone, and cannot be turned on again. You can create a new one.")
+        !window.confirm("Stop sharing? This QR code and link will stop working for everyone, and cannot be turned on again. Gifts booked by friends are also cleared. You can create a new one.")
     ) {
         return;
     }
@@ -9011,6 +9155,9 @@ function sanitizeSharedItems(rawItems) {
         })
         .map(function (item) {
             return {
+                // Older items may have a number as id
+                id: ["string", "number"].includes(typeof item.id) ? String(item.id) : "",
+                bookedBy: typeof item.bookedBy === "string" ? item.bookedBy : "",
                 name: item.name,
                 price: item.price,
                 url: getSafeHttpUrl(item.url),
@@ -9023,9 +9170,10 @@ function sanitizeSharedItems(rawItems) {
         });
 }
 
-function createSharedCard(item, index) {
+function createSharedCard(item, index, isOwner) {
     const card = document.createElement("article");
     card.className = "shared-card";
+    card.dataset.itemId = item.id;
     card.style.setProperty("--card-index", String(Math.min(index, 12)));
 
     const name = document.createElement("h2");
@@ -9055,6 +9203,9 @@ function createSharedCard(item, index) {
         link.setAttribute("aria-label", `View ${item.name} in shop`);
         card.append(link);
     }
+    if (!isOwner && item.id !== "") {
+        addGiftControls(card, item);
+    }
     return card;
 }
 
@@ -9062,6 +9213,7 @@ function showSharedNotice(title, text, canRetry) {
     sharedTitle.textContent = title;
     sharedDescription.textContent = text;
     sharedItems.textContent = "";
+    sharedGiftNote.hidden = true;
 
     if (canRetry) {
         const retry = document.createElement("button");
@@ -9078,10 +9230,7 @@ async function loadSharedWishlist() {
 
     let shared;
     try {
-        shared = await apiRequest("/rest/v1/rpc/get_shared_wishlist", {
-            method: "POST",
-            body: { share_token: sharedToken }
-        });
+        shared = await sharedRequest("get_shared_wishlist", {});
     } catch (error) {
         showSharedNotice("Could not open this wishlist", getAccountErrorText(error), true);
         return;
@@ -9110,15 +9259,600 @@ async function loadSharedWishlist() {
             : `${items.length} item${items.length === 1 ? "" : "s"} · ${formatRupees(total)} in total`,
         false
     );
-    sharedItems.append(...items.map(createSharedCard));
+    // Items only have an id once gift booking is set up in the database
+    sharedGiftNote.hidden = !items.some(function (item) {
+        return item.id !== "";
+    });
+    sharedGiftNote.textContent = shared.isOwner === true
+        ? "This is your own list. Friends can book gifts here, but we hide that from you to keep the surprise."
+        : "Want to give one of these? Book it, so nobody else buys the same gift.";
+    sharedItems.append(...items.map(function (item, index) {
+        return createSharedCard(item, index, shared.isOwner === true);
+    }));
 }
 
 sharedOwnButton.addEventListener("click", openOwnWishlist);
+
+// ------------------------------------------
+// 27g. GIFT BOOKING
+// ------------------------------------------
+
+const giftsStorageKey = "my-wishlist-gifts-v1";
+const sharedGiftNote = document.querySelector("#shared-gift-note");
+const giftCountNote = document.querySelector("#gift-count");
+const giftModal = document.querySelector("#gift-modal");
+const giftModalClose = document.querySelector("#gift-modal-close");
+const giftItemName = document.querySelector("#gift-item-name");
+const giftForm = document.querySelector("#gift-form");
+const giftNameInput = document.querySelector("#gift-name");
+const giftMessage = document.querySelector("#gift-message");
+const giftSubmit = document.querySelector("#gift-submit");
+
+let giftItem = null;
+let isGiftBusy = false;
+
+// Sends the login along when there is one, so the server can recognise the
+// owner and keep the bookings secret from them.
+async function sharedRequest(functionName, body) {
+    const path = `/rest/v1/rpc/${functionName}`;
+    const options = {
+        method: "POST",
+        body: Object.assign({ share_token: sharedToken }, body)
+    };
+
+    session = session || readStoredSession();
+    if (session) {
+        try {
+            return await userRequest(path, options);
+        } catch (error) {
+            if (error.code !== "session_missing") {
+                throw error;
+            }
+        }
+    }
+    return apiRequest(path, options);
+}
+
+// Secrets of gifts booked on this device, needed to cancel them
+function getGiftKey(itemId) {
+    return `${sharedToken}:${itemId}`;
+}
+
+function readGiftSecret(itemId) {
+    const saved = readStoredJson(giftsStorageKey) || {};
+    const key = getGiftKey(itemId);
+    return Object.hasOwn(saved, key) && typeof saved[key] === "string" ? saved[key] : "";
+}
+
+function saveGiftSecret(itemId, secret) {
+    const saved = readStoredJson(giftsStorageKey) || {};
+    if (secret === "") {
+        delete saved[getGiftKey(itemId)];
+    } else {
+        saved[getGiftKey(itemId)] = secret;
+    }
+    writeStoredJson(giftsStorageKey, saved);
+}
+
+function addGiftControls(card, item) {
+    const secret = readGiftSecret(item.id);
+
+    if (item.bookedBy === "") {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "primary-button shared-card-link";
+        button.textContent = "I'll gift this";
+        button.setAttribute("aria-label", `I'll gift ${item.name}`);
+        button.addEventListener("click", function () {
+            openGiftModal(item);
+        });
+        card.append(button);
+        return;
+    }
+
+    card.classList.add("is-booked");
+    const note = document.createElement("p");
+    note.className = "gift-booked-note";
+    note.textContent = secret === ""
+        ? `Booked by ${item.bookedBy}`
+        : "You are gifting this";
+    card.append(note);
+
+    if (secret !== "") {
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "text-button shared-card-link";
+        cancel.textContent = "Cancel my booking";
+        cancel.setAttribute("aria-label", `Cancel my booking for ${item.name}`);
+        cancel.addEventListener("click", function () {
+            cancelGift(item, secret, cancel);
+        });
+        card.append(cancel);
+    }
+}
+
+function setGiftMessage(text) {
+    giftMessage.textContent = text;
+}
+
+function openGiftModal(item) {
+    giftItem = item;
+    giftItemName.textContent = `${item.name} · ${formatRupees(item.price)}`;
+    setGiftMessage("");
+    giftModal.showModal();
+    giftNameInput.focus();
+}
+
+async function cancelGift(item, secret, button) {
+    if (!window.confirm(`Cancel your booking for ${item.name}? Someone else can then book it.`)) {
+        return;
+    }
+
+    button.disabled = true;
+    try {
+        await sharedRequest("cancel_gift", { gift_item: item.id, gift_secret: secret });
+        saveGiftSecret(item.id, "");
+        await loadSharedWishlist();
+        showAppMessage("Your booking is cancelled.");
+    } catch (error) {
+        button.disabled = false;
+        showAppMessage(getAccountErrorText(error));
+    }
+}
+
+giftForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    if (isGiftBusy || !giftItem) {
+        return;
+    }
+
+    const item = giftItem;
+    const name = giftNameInput.value.trim().slice(0, MAX_SHARE_NAME_LENGTH);
+    if (name === "") {
+        setGiftMessage("Enter your name.");
+        giftNameInput.focus();
+        return;
+    }
+
+    isGiftBusy = true;
+    giftSubmit.disabled = true;
+    setGiftMessage("");
+    try {
+        const secret = await sharedRequest("claim_gift", {
+            gift_item: item.id,
+            gift_name: name
+        });
+        if (typeof secret === "string") {
+            saveGiftSecret(item.id, secret);
+        }
+        giftModal.close();
+        await loadSharedWishlist();
+        if (typeof secret === "string") {
+            const bookedCard = Array.from(sharedItems.children).find(function (card) {
+                return card.dataset.itemId === item.id;
+            });
+            if (bookedCard) {
+                burstHeart(bookedCard.getBoundingClientRect());
+            }
+        }
+        showAppMessage(
+            typeof secret === "string"
+                ? `Booked! You are gifting ${item.name}.`
+                : "This gift is not available any more. Please choose another one."
+        );
+    } catch (error) {
+        setGiftMessage(getAccountErrorText(error));
+    } finally {
+        isGiftBusy = false;
+        giftSubmit.disabled = false;
+    }
+});
+
+giftModalClose.addEventListener("click", function () {
+    giftModal.close();
+});
+
+giftModal.addEventListener("click", function (event) {
+    if (event.target === giftModal) {
+        giftModal.close();
+    }
+});
+
+// ----- What the owner sees -----
+
+function showGiftCount(count) {
+    giftCountNote.hidden = count === 0;
+    giftCountNote.textContent = count === 1
+        ? "A surprise gift is on its way to you. We won't tell you which one!"
+        : `${count} surprise gifts are on their way to you. We won't tell you which ones!`;
+}
+
+async function refreshGiftCount() {
+    if (!session) {
+        return;
+    }
+    const userId = session.userId;
+    try {
+        const count = await userRequest("/rest/v1/rpc/get_my_gift_count", {
+            method: "POST",
+            body: {}
+        });
+        if (session && session.userId === userId) {
+            showGiftCount(Number.isInteger(count) && count > 0 ? count : 0);
+        }
+    } catch (error) {
+        // Only a small extra note, so do not disturb the user
+        console.error("Unable to check for booked gifts:", error);
+    }
+}
 
 // Opening another share link in the same tab only changes the part after #
 window.addEventListener("hashchange", function () {
     if (readSharedToken() !== sharedToken) {
         location.reload();
+    }
+});
+
+// ------------------------------------------
+// 27h. CATEGORY EFFECTS
+// ------------------------------------------
+
+const SCENE_MS = 2300;
+const QUOTE_SCENE_MS = 5000;
+
+const sceneIconPaths = {
+    laptop: "M5 5h14v10H5zM2 19h20",
+    bottle: "M9 10h6a2 2 0 0 1 2 2v9H7v-9a2 2 0 0 1 2-2zM10 10V7h4v3M10 7V4h7v3z",
+    ball: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8l3.8 2.8-1.5 4.4H9.7l-1.5-4.4zM12 8V3M15.8 10.8l4.8-1.6M14.3 15.2l3 4M9.7 15.2l-3 4M8.2 10.8L3.4 9.2",
+    camera: "M4 8h4l2-3h4l2 3h4v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
+    star: "M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.9 6.4 20l1.3-6.2L3 9.5l6.3-.7z",
+    music: "M9 18V6l10-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+    heart: "M12 20.5C5.5 15.8 3 12.4 3 8.9A4.9 4.9 0 0 1 12 6.2a4.9 4.9 0 0 1 9 2.7c0 3.5-2.5 6.9-9 11.6z"
+};
+
+// Short lines from old books that are free to use
+const bookQuotes = [
+    ["There is no Frigate like a Book\nTo take us Lands away", "Emily Dickinson"],
+    ["I declare after all there is no enjoyment like reading!", "Jane Austen, Pride and Prejudice"],
+    ["Some books are to be tasted, others to be swallowed, and some few to be chewed and digested.", "Francis Bacon, Of Studies"],
+    ["Books are the treasured wealth of the world.", "Henry David Thoreau, Walden"]
+];
+
+const sceneBuilders = {
+    "electronics": buildLightningScene,
+    "home-appliances": buildWashingScene,
+    "home-living": buildLampScene,
+    "fashion": buildCurtainScene,
+    "books": buildQuoteScene,
+    "beauty": buildPerfumeScene,
+    "sports": buildBallScene,
+    "other": buildGiftBoxScene
+};
+
+const playedScenes = new Set();
+let activeScene = null;
+let sceneTimers = [];
+let nextQuoteIndex = Math.floor(Math.random() * bookQuotes.length);
+
+function playCategoryScene(categoryValue) {
+    if (
+        !Object.hasOwn(sceneBuilders, categoryValue) ||
+        playedScenes.has(categoryValue) ||
+        !isFeatureEnabled("category-scenes") ||
+        prefersReducedMotion() ||
+        document.hidden
+    ) {
+        return;
+    }
+
+    playedScenes.add(categoryValue);
+    removeCategoryScene();
+
+    // The parts are placed around the middle of the screen
+    const scene = document.createElement("div");
+    scene.className = "category-scene";
+    scene.setAttribute("aria-hidden", "true");
+    const stage = document.createElement("div");
+    stage.className = "scene-stage";
+    scene.append(stage);
+    scene.addEventListener("click", removeCategoryScene);
+    document.body.append(scene);
+    activeScene = scene;
+
+    animateScenePart(scene, [{ opacity: 0 }, { opacity: 1 }], 180);
+    sceneBuilders[categoryValue](scene, stage);
+
+    const title = addScenePart(stage, "scene-title");
+    title.textContent = getCategoryLabel(categoryValue);
+    animateScenePart(title, [
+        { opacity: 0, transform: "translateY(14px)" },
+        { opacity: 1, transform: "none" }
+    ], 450, 1100);
+
+    runInScene(function () {
+        animateScenePart(scene, [{ opacity: 1 }, { opacity: 0 }], 260);
+        runInScene(removeCategoryScene, 260);
+    }, categoryValue === "books" ? QUOTE_SCENE_MS : SCENE_MS);
+}
+
+function removeCategoryScene() {
+    sceneTimers.forEach(clearTimeout);
+    sceneTimers = [];
+    if (activeScene) {
+        activeScene.remove();
+        activeScene = null;
+    }
+}
+
+function applyCategoryScenesFeature(isOn) {
+    if (!isOn) {
+        removeCategoryScene();
+    }
+}
+
+function runInScene(callback, delay) {
+    sceneTimers.push(setTimeout(callback, delay));
+}
+
+function addScenePart(parent, className, styles = {}) {
+    const part = document.createElement("div");
+    part.className = className;
+    Object.assign(part.style, styles);
+    parent.append(part);
+    return part;
+}
+
+function addSceneIcon(parent, path, size, styles) {
+    const part = addScenePart(parent, "scene-part", styles);
+    const svg = createSvgElement("svg", {
+        width: String(size),
+        height: String(size),
+        viewBox: "0 0 24 24"
+    });
+    svg.append(createSvgElement("path", {
+        d: path,
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.3",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round"
+    }));
+    part.append(svg);
+    return part;
+}
+
+function animateScenePart(part, keyframes, duration, delay = 0, easing = "cubic-bezier(0.22, 1, 0.36, 1)") {
+    return part.animate(keyframes, { duration, delay, easing, fill: "both" });
+}
+
+function buildLightningScene(scene, stage) {
+    const svg = createSvgElement("svg", {
+        class: "scene-bolt",
+        viewBox: "0 0 200 340",
+        preserveAspectRatio: "xMidYMax meet"
+    });
+    const bolts = [
+        ["120,0 80,95 112,105 66,200 104,206 90,330", 7],
+        ["112,105 156,150 146,176 176,214", 3],
+        ["66,200 34,226 40,250", 3]
+    ];
+    bolts.forEach(function ([points, width], index) {
+        const line = createSvgElement("polyline", {
+            points: points,
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": String(width),
+            pathLength: "1",
+            "stroke-dasharray": "1"
+        });
+        svg.append(line);
+        animateScenePart(line, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], 160, 180 + index * 70, "linear");
+    });
+    scene.append(svg);
+    animateScenePart(svg, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], 1200, 0, "linear");
+
+    // One soft flash only: repeated bright flashes can harm some people
+    const flash = addScenePart(scene, "scene-cover scene-light");
+    animateScenePart(flash, [{ opacity: 0 }, { opacity: 0.45, offset: 0.15 }, { opacity: 0 }], 900, 320, "ease-out");
+
+    const shake = [0, -8, 7, -4, 0].map(function (x, index) {
+        return { translate: `${x}px ${index % 2 ? 4 : 0}px` };
+    });
+    animateScenePart(stage, shake, 380, 340);
+
+    for (let index = 0; index < 16; index += 1) {
+        const angle = -Math.PI * (index + 0.5) / 16;
+        const spark = addScenePart(stage, `scene-part scene-dot scene-tone-${index % 3}`);
+        animateScenePart(spark, [
+            { transform: "none", opacity: 0 },
+            { opacity: 1, offset: 0.1 },
+            {
+                transform: `translate(${Math.cos(angle) * (110 + index * 53 % 90)}px, ${Math.sin(angle) * (70 + index * 37 % 80) + 60}px)`,
+                opacity: 0
+            }
+        ], 950, 350);
+    }
+
+    const laptop = addSceneIcon(stage, sceneIconPaths.laptop, 150, { color: "var(--accent)" });
+    animateScenePart(laptop, [{ opacity: 0 }, { opacity: 1 }], 420, 850, "steps(4)");
+}
+
+function buildQuoteScene(scene, stage) {
+    const book = addSceneIcon(stage, categoryIconPaths.books, 130, { color: "var(--accent)" });
+    animateScenePart(book, [
+        { transform: "scale(0.2)", opacity: 0 },
+        { transform: "scale(1.2)", opacity: 1, offset: 0.6 },
+        { transform: "translateY(60px) scale(0.75)", opacity: 1 }
+    ], 900);
+
+    const [text, author] = bookQuotes[nextQuoteIndex % bookQuotes.length];
+    nextQuoteIndex += 1;
+    const note = addScenePart(stage, "scene-part scene-note");
+    const quote = document.createElement("p");
+    quote.textContent = `“${text}”`;
+    const by = document.createElement("p");
+    by.className = "scene-note-author";
+    by.textContent = author;
+    note.append(quote, by);
+    animateScenePart(note, [
+        { transform: "translateY(150px) scale(0.1) rotate(25deg)", opacity: 0 },
+        { transform: "translateY(-88px) scale(1.04) rotate(-5deg)", opacity: 1, offset: 0.7 },
+        { transform: "translateY(-80px) rotate(-2deg)", opacity: 1 }
+    ], 900, 700);
+}
+
+function buildCurtainScene(scene, stage) {
+    const shirt = addSceneIcon(stage, categoryIconPaths.fashion, 160, {
+        color: "var(--highlight)",
+        transformOrigin: "50% 0"
+    });
+    animateScenePart(shirt, [14, -12, 9, -6, 3, 0].map(function (angle) {
+        return { transform: `rotate(${angle}deg)` };
+    }), 1700, 500, "ease-in-out");
+
+    for (const side of ["left", "right"]) {
+        const curtain = addScenePart(scene, "scene-curtain", { [side]: "0", transformOrigin: `${side} center` });
+        animateScenePart(curtain, [{ transform: "none" }, { transform: "scaleX(0.1)" }], 1100, 250);
+    }
+}
+
+function buildPerfumeScene(scene, stage) {
+    const bottle = addSceneIcon(stage, sceneIconPaths.bottle, 140, { color: "var(--highlight)" });
+    animateScenePart(bottle, [
+        { transform: "translateX(-140px)", opacity: 0 },
+        { transform: "translateX(-90px)", opacity: 1, offset: 0.35 },
+        { transform: "translateX(-90px) rotate(-10deg)", opacity: 1, offset: 0.5 },
+        { transform: "translateX(-90px)", opacity: 1 }
+    ], 1000);
+
+    for (let index = 0; index < 24; index += 1) {
+        const sparkle = addSceneIcon(stage, categoryIconPaths.beauty, 16 + index % 4 * 7, {
+            color: index % 3 ? "var(--highlight)" : "var(--warning)",
+            left: "-40px",
+            top: "-45px"
+        });
+        animateScenePart(sparkle, [
+            { transform: "scale(0)", opacity: 0 },
+            { opacity: 1, offset: 0.3 },
+            {
+                transform: `translate(${20 + index * 47 % 210}px, ${index * 61 % 220 - 90}px) rotate(90deg)`,
+                opacity: index % 3 ? 0 : 1
+            }
+        ], 1300, 420 + index * 32);
+    }
+}
+
+function buildBallScene(scene, stage) {
+    const ball = addSceneIcon(stage, sceneIconPaths.ball, 130, { color: "var(--text)" });
+    animateScenePart(ball, [
+        { transform: "translate(-320px, 90px) scale(0.2) rotate(0deg)" },
+        { transform: "scale(2) rotate(540deg)" }
+    ], 550, 0, "ease-in");
+
+    runInScene(function () {
+        animateScenePart(stage, [{ translate: "0 0" }, { translate: "0 12px" }, { translate: "0 0" }], 260);
+        animateScenePart(ball, [
+            { transform: "scale(2) rotate(540deg)" },
+            { transform: "translateY(70px) scale(0.8) rotate(620deg)", offset: 0.35 },
+            { transform: "translateY(0) scale(0.8) rotate(680deg)", offset: 0.6 },
+            { transform: "translateY(50px) scale(0.8) rotate(720deg)", offset: 0.82 },
+            { transform: "translateY(30px) scale(0.8) rotate(740deg)" }
+        ], 1200, 0, "ease-in-out");
+        const ring = addScenePart(stage, "scene-part scene-ring");
+        animateScenePart(ring, [
+            { transform: "scale(1)", opacity: 1 },
+            { transform: "scale(3.4)", opacity: 0 }
+        ], 700);
+    }, 550);
+
+    const goal = addScenePart(stage, "scene-part scene-goal");
+    goal.textContent = "GOAL!";
+    animateScenePart(goal, [
+        { transform: "scale(3)", opacity: 0 },
+        { transform: "none", opacity: 1 }
+    ], 420, 700);
+}
+
+function buildLampScene(scene, stage) {
+    const glow = addScenePart(scene, "scene-cover scene-light");
+    animateScenePart(glow, [{ opacity: 0 }, { opacity: 0.16 }], 250, 750);
+
+    const beam = addScenePart(stage, "scene-part scene-beam");
+    animateScenePart(beam, [{ opacity: 0 }, { opacity: 0.4 }], 250, 750);
+    const lamp = addScenePart(stage, "scene-part scene-lamp");
+    animateScenePart(lamp, [{ transform: "translateY(-420px)" }, { transform: "none" }], 650);
+    const sofa = addSceneIcon(stage, categoryIconPaths["home-living"], 150, { top: "35px", color: "var(--text)" });
+    animateScenePart(sofa, [{ opacity: 0.12 }, { opacity: 1 }], 350, 750);
+}
+
+function buildWashingScene(scene, stage) {
+    const machine = addScenePart(stage, "scene-part scene-machine", { top: "-10px" });
+    const drum = addScenePart(machine, "scene-drum");
+    const clothes = addSceneIcon(drum, categoryIconPaths.fashion, 70, { color: "var(--highlight)" });
+    animateScenePart(clothes, [{ transform: "none" }, { transform: "rotate(1440deg)" }], 2200, 150, "ease-in-out");
+    animateScenePart(machine, Array.from({ length: 21 }, function (_, index) {
+        return { transform: index === 20 ? "none" : `translateX(${index % 2 ? 2 : -2}px)` };
+    }), 1700, 350, "linear");
+
+    for (let index = 0; index < 18; index += 1) {
+        const size = 12 + index % 5 * 8;
+        const bubble = addScenePart(stage, "scene-part scene-bubble", {
+            left: `${index * 37 % 260 - 130}px`,
+            top: "90px",
+            width: `${size}px`,
+            height: `${size}px`
+        });
+        animateScenePart(bubble, [
+            { transform: "none", opacity: 0 },
+            { opacity: 1, offset: 0.2 },
+            { transform: `translate(${index % 2 ? 26 : -26}px, -300px)`, opacity: 0 }
+        ], 1600, 350 + index * 60, "ease-out");
+    }
+}
+
+function buildGiftBoxScene(scene, stage) {
+    const surprises = [
+        sceneIconPaths.camera,
+        sceneIconPaths.star,
+        categoryIconPaths.electronics,
+        sceneIconPaths.music,
+        sceneIconPaths.heart,
+        categoryIconPaths.books
+    ];
+    surprises.forEach(function (path, index) {
+        const angle = -Math.PI * (index + 0.5) / surprises.length;
+        const item = addSceneIcon(stage, path, 46, {
+            top: "40px",
+            color: ["var(--highlight)", "var(--warning)", "var(--accent)"][index % 3]
+        });
+        animateScenePart(item, [
+            { transform: "scale(0)", opacity: 0 },
+            { opacity: 1, offset: 0.2 },
+            {
+                transform: `translate(${Math.cos(angle) * 145}px, ${Math.sin(angle) * 150}px) rotate(${index * 20 - 50}deg)`,
+                opacity: 1
+            }
+        ], 950, 600 + index * 55);
+    });
+
+    const box = addScenePart(stage, "scene-part scene-box");
+    animateScenePart(box, [0, -5, 5, -4, 0].map(function (angle) {
+        return { transform: `rotate(${angle}deg)` };
+    }), 500);
+    const lid = addScenePart(stage, "scene-part scene-lid");
+    animateScenePart(lid, [
+        { transform: "none", opacity: 1 },
+        { transform: "translate(120px, -170px) rotate(80deg)", opacity: 0 }
+    ], 750, 500);
+}
+
+categoryFilter.addEventListener("change", function () {
+    playCategoryScene(categoryFilter.value);
+});
+
+document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+        removeCategoryScene();
     }
 });
 

@@ -266,6 +266,7 @@
                 <h1 id="wishlist-title">Wishlist</h1>
                 <p class="page-description">Products you are considering, gathered in one place.</p>
                 <button class="primary-button share-wishlist-button" id="share-wishlist" type="button" aria-haspopup="dialog">Share with QR code</button>
+                <p id="gift-count" class="gift-count" role="status" hidden></p>
             </div>
 
             <section class="wishlist-toolbar" aria-label="Find and organize wishlist items">
@@ -369,6 +370,7 @@
                 <p id="shared-description" class="page-description"></p>
             </div>
 
+            <p id="shared-gift-note" class="shared-gift-note" hidden></p>
             <div id="shared-items" class="shared-items"></div>
 
             <div class="shared-footer">
@@ -560,6 +562,30 @@
                 </div>
                 <button class="text-button" id="share-stop" type="button">Stop sharing</button>
             </div>
+        </div>
+    </dialog>
+
+    <!-- Book a gift from a shared wishlist -->
+    <dialog class="edit-modal account-modal" id="gift-modal" aria-labelledby="gift-modal-title">
+        <div class="edit-modal-inner">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">BOOK A GIFT</p>
+                    <h2 id="gift-modal-title">You are gifting</h2>
+                </div>
+                <button class="secondary-button" id="gift-modal-close" type="button" aria-label="Close gift window">Close</button>
+            </div>
+            <p id="gift-item-name" class="account-user-email gift-item-name"></p>
+            <p class="account-intro">Other friends with this link will see your name here. The owner only sees that a surprise is coming. You still buy the gift yourself.</p>
+
+            <form id="gift-form" class="account-form" novalidate>
+                <div class="form-field">
+                    <label for="gift-name">Your name</label>
+                    <input type="text" id="gift-name" maxlength="40" autocomplete="name" placeholder="Example: Aman">
+                </div>
+                <p id="gift-message" class="form-message" role="alert"></p>
+                <button class="primary-button" id="gift-submit" type="submit">Book this gift</button>
+            </form>
         </div>
     </dialog>
 
