@@ -2,11 +2,11 @@
 
 
 
-\- Plain HTML, CSS and vanilla JavaScript only. Exactly three files: index.html, style.css, script.js.
+\- Plain HTML, CSS and vanilla JavaScript only. Exactly three site files: index.html, style.css, script.js. Database setup lives in supabase-setup.sql.
 
-\- No frameworks, libraries, build tools, backend or database.
+\- No frameworks, libraries or build tools. Supabase, called with fetch, is the only backend. Never put a secret or service_role key in the site.
 
-\- Data is saved with localStorage. Keep the existing storage keys.
+\- Data is saved with localStorage and, when logged in, synced to Supabase. The site must keep working without login. Keep the existing storage keys.
 
 \- Read the relevant files fully before editing. Never assume what is in them.
 

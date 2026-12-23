@@ -3275,6 +3275,97 @@ body.compare-active .app-shell {
 	white-space: nowrap;
 }
 
+/* ------------------------------------------
+   ACCOUNT
+   ------------------------------------------ */
+
+.account-toggle.is-logged-in {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--accent-ink);
+	font-size: 16px;
+	font-weight: 700;
+}
+
+.account-modal {
+	width: min(100% - 32px, 440px);
+}
+
+.account-intro {
+	margin-bottom: 20px;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+.account-form,
+.account-panel {
+	display: grid;
+	gap: 16px;
+}
+
+.account-form[hidden],
+.account-panel[hidden],
+.account-form .form-field[hidden] {
+	display: none;
+}
+
+.account-form .form-message {
+	margin: 0;
+}
+
+.account-form .form-message.is-success {
+	color: var(--success);
+}
+
+.account-form .primary-button {
+	width: 100%;
+}
+
+.primary-button:disabled {
+	opacity: 0.6;
+	cursor: wait;
+	transform: none;
+}
+
+.password-wrap {
+	position: relative;
+}
+
+.password-wrap input {
+	padding-right: 70px;
+}
+
+.password-wrap .text-button {
+	position: absolute;
+	top: 7px;
+	right: 7px;
+	min-height: 32px;
+}
+
+.account-links,
+.account-panel-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.account-links .text-button {
+	min-height: 44px;
+}
+
+.account-user-email {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 700;
+	overflow-wrap: anywhere;
+}
+
+.account-panel-actions .secondary-button {
+	flex: 1;
+	min-height: 44px;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
@@ -3574,6 +3665,11 @@ body.compare-active .app-shell {
 	.brand {
 		gap: 8px;
 		font-size: 14px;
+	}
+
+	/* The link keeps its label; the mark alone leaves room for the buttons */
+	.brand-name {
+		display: none;
 	}
 
 	.brand-mark {

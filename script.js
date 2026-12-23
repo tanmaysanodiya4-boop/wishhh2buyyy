@@ -2,6 +2,11 @@
 // PERSONAL WISHLIST & BUDGET TRACKER
 // ==========================================
 
+// Supabase project (Project Settings > API Keys). The publishable key is meant
+// to be public; never put a secret or service_role key here.
+const SUPABASE_URL = "https://euyvkdefqpusppdytywc.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_UnSapNa39cVnWIdwLXO32A_oDYQ0AcV";
+
 const WORK_DAYS_PER_MONTH = 22;
 const WORK_HOURS_PER_DAY = 8;
 const WORK_HOURS_PER_MONTH = WORK_DAYS_PER_MONTH * WORK_HOURS_PER_DAY;
@@ -624,6 +629,8 @@ function saveState() {
             saveJustFailed = false;
         }, 0);
     }
+
+    noteLocalChange();
 }
 
 
@@ -7547,6 +7554,915 @@ window.addEventListener("resize", function () {
     updateAppMessagePlacement();
 });
 
+// ------------------------------------------
+// 27d. ACCOUNTS & SYNC (SUPABASE)
+// ------------------------------------------
+
+const sessionStorageKey = "my-wishlist-session-v1";
+const syncStorageKey = "my-wishlist-sync-v1";
+const guestStorageKey = "my-wishlist-guest-v1";
+const MIN_PASSWORD_LENGTH = 8;
+const DEFAULT_MONTHLY_BUDGET = 10000;
+
+const accountToggle = document.querySelector("#account-toggle");
+const accountModal = document.querySelector("#account-modal");
+const accountModalClose = document.querySelector("#account-modal-close");
+const accountEyebrow = document.querySelector("#account-eyebrow");
+const accountTitle = document.querySelector("#account-title");
+const accountIntro = document.querySelector("#account-intro");
+const accountForm = document.querySelector("#account-form");
+const accountEmailField = document.querySelector("#account-email-field");
+const accountEmailInput = document.querySelector("#account-email");
+const accountPasswordField = document.querySelector("#account-password-field");
+const accountPasswordInput = document.querySelector("#account-password");
+const accountShowPassword = document.querySelector("#account-show-password");
+const accountMessage = document.querySelector("#account-message");
+const accountSubmit = document.querySelector("#account-submit");
+const accountLinks = document.querySelector("#account-links");
+const accountPanel = document.querySelector("#account-panel");
+const accountUserEmail = document.querySelector("#account-user-email");
+const accountSyncStatus = document.querySelector("#account-sync-status");
+const accountSyncButton = document.querySelector("#account-sync");
+const accountLogoutButton = document.querySelector("#account-logout");
+
+let session = null;
+// Which account the data on this device belongs to, the last cloud version
+// it was based on, and whether it has changes the cloud does not have yet.
+let syncMeta = { userId: "", version: 0, dirty: false };
+let changeCounter = 0;
+let isApplyingCloudData = false;
+let syncTimer = null;
+let activeSync = null;
+let activeRefresh = null;
+let lastSyncAt = 0;
+let accountMode = "login";
+let isAccountBusy = false;
+
+function isAccountConfigured() {
+    return SUPABASE_URL !== "" && SUPABASE_PUBLISHABLE_KEY !== "";
+}
+
+function readStoredJson(key) {
+    try {
+        const value = JSON.parse(localStorage.getItem(key));
+        return value && typeof value === "object" ? value : null;
+    } catch {
+        return null;
+    }
+}
+
+function writeStoredJson(key, value) {
+    try {
+        if (value === null) {
+            localStorage.removeItem(key);
+        } else {
+            localStorage.setItem(key, JSON.stringify(value));
+        }
+    } catch (error) {
+        console.error("Unable to save account data:", error);
+    }
+}
+
+function readStoredSession() {
+    const saved = readStoredJson(sessionStorageKey);
+    return saved &&
+        typeof saved.accessToken === "string" &&
+        typeof saved.refreshToken === "string" &&
+        typeof saved.userId === "string" &&
+        typeof saved.email === "string" &&
+        Number.isFinite(saved.expiresAt)
+        ? saved
+        : null;
+}
+
+function readSyncMeta() {
+    const saved = readStoredJson(syncStorageKey);
+    return {
+        userId: saved && typeof saved.userId === "string" ? saved.userId : "",
+        version: saved && Number.isInteger(saved.version) ? saved.version : 0,
+        dirty: Boolean(saved && saved.dirty === true)
+    };
+}
+
+function setSyncMeta(changes) {
+    syncMeta = Object.assign({}, syncMeta, changes);
+    writeStoredJson(syncStorageKey, syncMeta.userId === "" ? null : syncMeta);
+}
+
+// ----- Requests -----
+
+async function apiRequest(path, options = {}) {
+    const headers = Object.assign(
+        { apikey: SUPABASE_PUBLISHABLE_KEY },
+        options.headers
+    );
+    if (options.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+    }
+    if (options.token) {
+        headers.Authorization = `Bearer ${options.token}`;
+    }
+
+    let response;
+    let text;
+    try {
+        response = await fetch(SUPABASE_URL.replace(/\/+$/, "") + path, {
+            method: options.method || "GET",
+            headers: headers,
+            body: options.body === undefined ? undefined : JSON.stringify(options.body),
+            signal: AbortSignal.timeout(15000)
+        });
+        text = await response.text();
+    } catch {
+        const offline = new Error("Network request failed");
+        offline.code = "offline";
+        throw offline;
+    }
+
+    let data = null;
+    try {
+        data = text === "" ? null : JSON.parse(text);
+    } catch {
+        data = null;
+    }
+
+    if (!response.ok) {
+        const failure = new Error(`Request failed (${response.status})`);
+        failure.status = response.status;
+        failure.code = String((data && (data.error_code || data.code || data.error)) || "");
+        throw failure;
+    }
+    return data;
+}
+
+function getAccountErrorText(error) {
+    const messages = {
+        offline: "Could not reach the server. Check your internet connection.",
+        invalid_credentials: "Email or password is not correct.",
+        email_not_confirmed: "Confirm your email first. Check your inbox for the link.",
+        user_already_exists: "This email already has an account. Log in instead.",
+        email_exists: "This email already has an account. Log in instead.",
+        weak_password: "Choose a stronger password.",
+        same_password: "Choose a password you have not used before.",
+        email_address_invalid: "Enter a valid email address.",
+        email_address_not_authorized: "Emails cannot be sent to this address yet.",
+        over_email_send_rate_limit: "Too many emails were sent. Try again later.",
+        over_request_rate_limit: "Too many attempts. Wait a few minutes and try again.",
+        signup_disabled: "New accounts are turned off right now.",
+        PGRST205: "The database is not set up yet.",
+        "42P01": "The database is not set up yet.",
+        "42501": "The database permissions are not set up yet.",
+        session_missing: "Your login ended. Log in again."
+    };
+    return messages[error.code] || "Something went wrong. Please try again.";
+}
+
+function setSession(data) {
+    session = {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+        userId: data.user.id,
+        email: data.user.email || ""
+    };
+    writeStoredJson(sessionStorageKey, session);
+    updateAccountUI();
+}
+
+function createSessionMissingError() {
+    const error = new Error("No session");
+    error.code = "session_missing";
+    return error;
+}
+
+function refreshSession() {
+    if (!activeRefresh) {
+        activeRefresh = runSessionRefresh().finally(function () {
+            activeRefresh = null;
+        });
+    }
+    return activeRefresh;
+}
+
+async function runSessionRefresh() {
+    const current = session;
+
+    // Another tab may already have refreshed this login
+    const stored = readStoredSession();
+    if (
+        stored &&
+        stored.userId === current.userId &&
+        stored.accessToken !== current.accessToken &&
+        stored.expiresAt - 60000 > Date.now()
+    ) {
+        session = stored;
+        return;
+    }
+
+    try {
+        const data = await apiRequest("/auth/v1/token?grant_type=refresh_token", {
+            method: "POST",
+            body: { refresh_token: current.refreshToken }
+        });
+        if (session === current) {
+            setSession(data);
+        }
+    } catch (error) {
+        if ([400, 401, 403].includes(error.status)) {
+            if (session === current) {
+                expireSession();
+            }
+            throw createSessionMissingError();
+        }
+        throw error;
+    }
+}
+
+async function userRequest(path, options = {}) {
+    if (!session) {
+        throw createSessionMissingError();
+    }
+    if (session.expiresAt - 60000 <= Date.now()) {
+        await refreshSession();
+    }
+    const send = function () {
+        if (!session) {
+            throw createSessionMissingError();
+        }
+        return apiRequest(path, Object.assign({}, options, { token: session.accessToken }));
+    };
+    try {
+        return await send();
+    } catch (error) {
+        if (error.status !== 401) {
+            throw error;
+        }
+        await refreshSession();
+        return send();
+    }
+}
+
+// ----- Cloud copy of the wishlist -----
+
+async function fetchCloudWishlist(userId) {
+    const rows = await userRequest(
+        `/rest/v1/wishlists?select=data,version&user_id=eq.${encodeURIComponent(userId)}`
+    );
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+// Returns false when another device saved first.
+async function pushCloudWishlist(userId, baseVersion) {
+    const body = { data: buildStateSnapshot(), version: baseVersion + 1 };
+
+    if (baseVersion === 0) {
+        try {
+            await userRequest("/rest/v1/wishlists", {
+                method: "POST",
+                body: Object.assign({ user_id: userId }, body),
+                headers: { Prefer: "return=minimal" }
+            });
+            return true;
+        } catch (error) {
+            if (error.status === 409) {
+                return false;
+            }
+            throw error;
+        }
+    }
+
+    const rows = await userRequest(
+        `/rest/v1/wishlists?select=version&user_id=eq.${encodeURIComponent(userId)}&version=eq.${baseVersion}`,
+        {
+            method: "PATCH",
+            body: body,
+            headers: { Prefer: "return=representation" }
+        }
+    );
+    return Array.isArray(rows) && rows.length > 0;
+}
+
+function applyStateData(data) {
+    const source = data && typeof data === "object" ? data : {};
+
+    products = sanitizeProducts(Array.isArray(source.products) ? source.products : []);
+    skippedItems = sanitizeSkippedItems(source.skippedItems);
+    monthlyBudget = Number.isFinite(source.monthlyBudget) && source.monthlyBudget > 0
+        ? source.monthlyBudget
+        : DEFAULT_MONTHLY_BUDGET;
+    monthlyIncome = sanitizeMonthlyIncome(source.monthlyIncome);
+
+    // An open edit form must keep pointing at the item in the new list
+    if (editingProduct) {
+        const editingId = editingProduct.id;
+        editingProduct = products.find(function (product) {
+            return product.id === editingId;
+        }) || null;
+        if (!editingProduct) {
+            closeEditModal();
+        }
+    }
+
+    renderedCardIds.clear();
+    isApplyingCloudData = true;
+    saveState();
+    isApplyingCloudData = false;
+    render();
+}
+
+// Keeps everything from both lists; the first list wins for the same item.
+function mergeStateData(first, second) {
+    const mergeById = function (firstList, secondList) {
+        const ids = new Set(firstList.map(function (item) { return item.id; }));
+        return firstList.concat(secondList.filter(function (item) {
+            return !ids.has(item.id);
+        }));
+    };
+    const listOf = function (value) {
+        return Array.isArray(value) ? value : [];
+    };
+    const skipped = mergeById(
+        sanitizeSkippedItems(first.skippedItems),
+        sanitizeSkippedItems(second.skippedItems)
+    );
+
+    return Object.assign({}, second, first, {
+        skippedItems: skipped,
+        products: mergeById(
+            sanitizeProducts(listOf(first.products)),
+            sanitizeProducts(listOf(second.products))
+        ).filter(function (product) {
+            // Skipped on one device: do not bring it back from the other
+            return !skipped.some(function (item) {
+                return item.id.endsWith(`-${product.id}`);
+            });
+        })
+    });
+}
+
+function noteLocalChange() {
+    if (isApplyingCloudData || syncMeta.userId === "") {
+        return;
+    }
+    changeCounter += 1;
+    setSyncMeta({ dirty: true });
+    if (session && session.userId === syncMeta.userId) {
+        setSyncStatus("Saving...");
+        scheduleSync(1000);
+    }
+}
+
+function scheduleSync(delay) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncNow, delay);
+}
+
+function syncNow() {
+    clearTimeout(syncTimer);
+    if (!session || session.userId !== syncMeta.userId) {
+        return Promise.resolve();
+    }
+    if (!activeSync) {
+        activeSync = runSync().finally(function () {
+            activeSync = null;
+            if (session && syncMeta.dirty && syncMeta.userId === session.userId) {
+                scheduleSync(30000);
+            }
+        });
+    }
+    return activeSync;
+}
+
+async function runSync() {
+    const userId = session.userId;
+    const isStillCurrent = function () {
+        return Boolean(session) && session.userId === userId && syncMeta.userId === userId;
+    };
+
+    setSyncStatus("Saving...");
+
+    try {
+        if (!syncMeta.dirty) {
+            const cloud = await fetchCloudWishlist(userId);
+            if (!isStillCurrent()) {
+                return;
+            }
+            // Skip if the user changed something while this was loading
+            if (!syncMeta.dirty && cloud && cloud.version !== syncMeta.version) {
+                setSyncMeta({ version: cloud.version });
+                applyStateData(cloud.data);
+            }
+        }
+
+        for (let attempt = 0; attempt < 5 && syncMeta.dirty; attempt += 1) {
+            const pushedChange = changeCounter;
+            const baseVersion = syncMeta.version;
+            const saved = await pushCloudWishlist(userId, baseVersion);
+            if (!isStillCurrent()) {
+                return;
+            }
+
+            if (saved) {
+                setSyncMeta({
+                    version: baseVersion + 1,
+                    dirty: changeCounter !== pushedChange
+                });
+                continue;
+            }
+
+            const cloud = await fetchCloudWishlist(userId);
+            if (!isStillCurrent()) {
+                return;
+            }
+            setSyncMeta({ version: cloud ? cloud.version : 0 });
+            if (cloud) {
+                applyStateData(mergeStateData(buildStateSnapshot(), cloud.data));
+                showAppMessage("Combined with changes from your other device.");
+            }
+        }
+
+        lastSyncAt = Date.now();
+        setSyncStatus(syncMeta.dirty ? "Some changes are still waiting to sync." : "All changes saved to your account.");
+    } catch (error) {
+        if (error.code !== "session_missing") {
+            console.error("Unable to sync wishlist:", error);
+        }
+        setSyncStatus(
+            error.code === "offline"
+                ? "Offline. Changes are kept on this device and sync later."
+                : getAccountErrorText(error)
+        );
+    }
+}
+
+// Connects the list on this device with the account that just logged in.
+async function adoptAccountData() {
+    const userId = session.userId;
+
+    if (syncMeta.userId === userId) {
+        await syncNow();
+        return;
+    }
+
+    const cloud = await fetchCloudWishlist(userId);
+    const belongsToOther = syncMeta.userId !== "";
+
+    if (
+        belongsToOther &&
+        syncMeta.dirty &&
+        !window.confirm(
+            "This device has unsynced changes from another account. Continue and delete those changes?"
+        )
+    ) {
+        throw createSessionMissingError();
+    }
+
+    const itemCount = products.length + skippedItems.length;
+    const hasGuestItems = !belongsToOther && itemCount > 0;
+    const addGuestItems = hasGuestItems && window.confirm(
+        `Add the ${itemCount} item${itemCount === 1 ? "" : "s"} on this device to ${session.email}?\n\nCancel keeps them only on this device. You will see them again after you log out.`
+    );
+
+    if (hasGuestItems && !addGuestItems) {
+        writeStoredJson(guestStorageKey, buildStateSnapshot());
+    }
+
+    let nextData = cloud ? cloud.data : {};
+    if (addGuestItems) {
+        nextData = cloud
+            ? mergeStateData(cloud.data, buildStateSnapshot())
+            : buildStateSnapshot();
+    }
+
+    setSyncMeta({
+        userId: userId,
+        version: cloud ? cloud.version : 0,
+        dirty: addGuestItems || !cloud
+    });
+    applyStateData(nextData);
+    await syncNow();
+}
+
+async function startSession(data) {
+    setSession(data);
+    try {
+        await adoptAccountData();
+    } catch (error) {
+        session = null;
+        writeStoredJson(sessionStorageKey, null);
+        updateAccountUI();
+        throw error;
+    }
+}
+
+// The login ended on the server. Data stays here until the same user returns.
+function expireSession() {
+    session = null;
+    writeStoredJson(sessionStorageKey, null);
+    updateAccountUI();
+    if (accountModal.open && accountMode === "account") {
+        setAccountMode("login");
+    }
+    showAppMessage("Your login ended. Log in again to keep syncing.");
+}
+
+async function logOut() {
+    if (syncMeta.dirty) {
+        await syncNow();
+    }
+    if (!session) {
+        return false;
+    }
+    if (
+        syncMeta.dirty &&
+        !window.confirm("Some changes are not saved to your account yet. Log out and lose them?")
+    ) {
+        return false;
+    }
+
+    try {
+        await userRequest("/auth/v1/logout?scope=local", { method: "POST" });
+    } catch (error) {
+        console.error("Unable to end the login on the server:", error);
+    }
+
+    clearTimeout(syncTimer);
+    session = null;
+    setSyncMeta({ userId: "", version: 0, dirty: false });
+    applyStateData(readStoredJson(guestStorageKey));
+    writeStoredJson(guestStorageKey, null);
+    writeStoredJson(sessionStorageKey, null);
+    updateAccountUI();
+    return true;
+}
+
+// ----- Account window -----
+
+const accountModes = {
+    setup: {
+        eyebrow: "ACCOUNT",
+        title: "Login is not ready yet",
+        intro: "Your wishlist works on this device. Accounts will be available soon.",
+        links: []
+    },
+    login: {
+        eyebrow: "WELCOME BACK",
+        title: "Log in",
+        intro: "Open your wishlist on any phone or computer.",
+        submit: "Log in",
+        links: [["signup", "Create an account"], ["forgot", "Forgot password?"]]
+    },
+    signup: {
+        eyebrow: "NEW HERE?",
+        title: "Create your account",
+        intro: `Save your wishlist safely and use it everywhere. Password: at least ${MIN_PASSWORD_LENGTH} characters.`,
+        submit: "Create account",
+        links: [["login", "I already have an account"]]
+    },
+    forgot: {
+        eyebrow: "RESET PASSWORD",
+        title: "Forgot your password?",
+        intro: "Enter your email and we will send you a link to set a new one.",
+        submit: "Send link",
+        links: [["login", "Back to log in"]]
+    },
+    newPassword: {
+        eyebrow: "RESET PASSWORD",
+        title: "Set a new password",
+        intro: `Use at least ${MIN_PASSWORD_LENGTH} characters.`,
+        submit: "Save password",
+        links: []
+    },
+    account: {
+        eyebrow: "YOUR ACCOUNT",
+        title: "You are logged in",
+        intro: "",
+        links: []
+    }
+};
+
+function setAccountMessage(text, isSuccess = false) {
+    accountMessage.textContent = text;
+    accountMessage.classList.toggle("is-success", isSuccess);
+}
+
+function setSyncStatus(text) {
+    accountSyncStatus.textContent = text;
+}
+
+function setAccountMode(mode) {
+    const config = accountModes[mode];
+    accountMode = mode;
+
+    accountEyebrow.textContent = config.eyebrow;
+    accountTitle.textContent = config.title;
+    accountIntro.textContent = config.intro;
+    accountIntro.hidden = config.intro === "";
+
+    const hasForm = config.submit !== undefined;
+    accountForm.hidden = !hasForm;
+    accountPanel.hidden = mode !== "account";
+    accountEmailField.hidden = mode === "newPassword";
+    accountPasswordField.hidden = mode === "forgot";
+    accountPasswordInput.value = "";
+    accountPasswordInput.type = "password";
+    accountShowPassword.textContent = "Show";
+    accountShowPassword.setAttribute("aria-pressed", "false");
+    accountPasswordInput.autocomplete =
+        mode === "login" ? "current-password" : "new-password";
+    if (hasForm) {
+        accountSubmit.textContent = config.submit;
+    }
+    setAccountMessage("");
+
+    accountLinks.textContent = "";
+    for (const [targetMode, label] of config.links) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "text-button";
+        button.textContent = label;
+        button.addEventListener("click", function () {
+            setAccountMode(targetMode);
+            accountEmailInput.focus();
+        });
+        accountLinks.append(button);
+    }
+
+    if (session) {
+        accountUserEmail.textContent = session.email;
+    }
+}
+
+function openAccountModal(mode) {
+    setAccountMode(mode);
+    if (!accountModal.open) {
+        accountModal.showModal();
+    }
+    if (mode === "newPassword") {
+        accountPasswordInput.focus();
+    } else if (accountModes[mode].submit) {
+        accountEmailInput.focus();
+    }
+}
+
+function updateAccountUI() {
+    accountToggle.textContent = "";
+    accountToggle.classList.toggle("is-logged-in", Boolean(session));
+
+    if (session) {
+        accountToggle.textContent = (session.email.charAt(0) || "?").toUpperCase();
+    } else {
+        const icon = createSvgElement("svg", {
+            width: "20",
+            height: "20",
+            viewBox: "0 0 24 24",
+            "aria-hidden": "true"
+        });
+        icon.append(createSvgElement("path", {
+            d: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.5 20a7.5 7.5 0 0 1 15 0",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.8",
+            "stroke-linecap": "round"
+        }));
+        accountToggle.append(icon);
+    }
+
+    const label = session ? `Account: ${session.email}` : "Log in or create an account";
+    accountToggle.setAttribute("aria-label", label);
+    accountToggle.title = label;
+}
+
+function setAccountBusy(isBusy) {
+    isAccountBusy = isBusy;
+    accountSubmit.disabled = isBusy;
+    accountLogoutButton.disabled = isBusy;
+    accountSyncButton.disabled = isBusy;
+    if (accountModes[accountMode].submit) {
+        accountSubmit.textContent = isBusy ? "Please wait..." : accountModes[accountMode].submit;
+    }
+}
+
+function getEmailRedirectQuery() {
+    return location.protocol === "http:" || location.protocol === "https:"
+        ? `?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`
+        : "";
+}
+
+async function submitAccountForm(mode, email, password) {
+    if (mode === "login") {
+        await startSession(await apiRequest("/auth/v1/token?grant_type=password", {
+            method: "POST",
+            body: { email: email, password: password }
+        }));
+        accountModal.close();
+        showAppMessage(`Logged in as ${email}.`);
+        return;
+    }
+
+    if (mode === "signup") {
+        const data = await apiRequest(`/auth/v1/signup${getEmailRedirectQuery()}`, {
+            method: "POST",
+            body: { email: email, password: password }
+        });
+        if (data && data.access_token) {
+            await startSession(data);
+            accountModal.close();
+            showAppMessage("Your account is ready. Your wishlist is now saved online.");
+            return;
+        }
+        setAccountMode("login");
+        setAccountMessage(
+            "Check your email and open the link to finish. Already have an account? Log in here.",
+            true
+        );
+        return;
+    }
+
+    if (mode === "forgot") {
+        await apiRequest(`/auth/v1/recover${getEmailRedirectQuery()}`, {
+            method: "POST",
+            body: { email: email }
+        });
+        setAccountMessage("If this email has an account, a reset link is on its way.", true);
+        return;
+    }
+
+    await userRequest("/auth/v1/user", { method: "PUT", body: { password: password } });
+    accountModal.close();
+    showAppMessage("Your new password is saved.");
+}
+
+accountForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    if (isAccountBusy) {
+        return;
+    }
+
+    const mode = accountMode;
+    const email = accountEmailInput.value.trim();
+    const password = accountPasswordInput.value;
+
+    if (mode !== "newPassword" && (email === "" || !accountEmailInput.validity.valid)) {
+        setAccountMessage("Enter a valid email address.");
+        accountEmailInput.focus();
+        return;
+    }
+    if (mode === "login" && password === "") {
+        setAccountMessage("Enter your password.");
+        accountPasswordInput.focus();
+        return;
+    }
+    if (
+        (mode === "signup" || mode === "newPassword") &&
+        password.length < MIN_PASSWORD_LENGTH
+    ) {
+        setAccountMessage(`Use at least ${MIN_PASSWORD_LENGTH} characters for your password.`);
+        accountPasswordInput.focus();
+        return;
+    }
+
+    setAccountMessage("");
+    setAccountBusy(true);
+    try {
+        await submitAccountForm(mode, email, password);
+    } catch (error) {
+        setAccountMessage(getAccountErrorText(error));
+    } finally {
+        setAccountBusy(false);
+    }
+});
+
+accountShowPassword.addEventListener("click", function () {
+    const show = accountPasswordInput.type === "password";
+    accountPasswordInput.type = show ? "text" : "password";
+    accountShowPassword.textContent = show ? "Hide" : "Show";
+    accountShowPassword.setAttribute("aria-pressed", String(show));
+});
+
+accountToggle.addEventListener("click", function () {
+    openAccountModal(!isAccountConfigured() ? "setup" : session ? "account" : "login");
+});
+
+accountModalClose.addEventListener("click", function () {
+    accountModal.close();
+});
+
+accountModal.addEventListener("click", function (event) {
+    if (event.target === accountModal) {
+        accountModal.close();
+    }
+});
+
+accountModal.addEventListener("close", function () {
+    accountPasswordInput.value = "";
+});
+
+accountSyncButton.addEventListener("click", syncNow);
+
+accountLogoutButton.addEventListener("click", async function () {
+    if (isAccountBusy) {
+        return;
+    }
+    setAccountBusy(true);
+    try {
+        if (await logOut()) {
+            accountModal.close();
+            showAppMessage("You are logged out.");
+        }
+    } finally {
+        setAccountBusy(false);
+    }
+});
+
+// ----- Start and stay up to date -----
+
+// Email links come back with the login (or an error) after the # in the address.
+async function handleEmailLink() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const hasLogin = params.has("access_token") && params.has("refresh_token");
+    if (!hasLogin && !params.has("error_code") && !params.has("error_description")) {
+        return false;
+    }
+
+    // Do not leave login details in the address bar or history
+    history.replaceState(null, "", location.pathname + location.search);
+
+    if (!hasLogin) {
+        openAccountModal("login");
+        setAccountMessage("That link has expired or was already used. Ask for a new one.");
+        return true;
+    }
+
+    try {
+        const user = await apiRequest("/auth/v1/user", { token: params.get("access_token") });
+        if (session && session.userId !== user.id) {
+            showAppMessage("That link is for another account. Log out first, then open it again.");
+            return false;
+        }
+        await startSession({
+            access_token: params.get("access_token"),
+            refresh_token: params.get("refresh_token"),
+            expires_in: params.get("expires_in"),
+            user: user
+        });
+        if (params.get("type") === "recovery") {
+            openAccountModal("newPassword");
+        } else {
+            showAppMessage(`Email confirmed. Logged in as ${user.email}.`);
+        }
+    } catch (error) {
+        openAccountModal("login");
+        setAccountMessage(getAccountErrorText(error));
+    }
+    return true;
+}
+
+async function startAccounts() {
+    updateAccountUI();
+    if (!isAccountConfigured()) {
+        return;
+    }
+
+    session = readStoredSession();
+    syncMeta = readSyncMeta();
+    updateAccountUI();
+
+    if (await handleEmailLink() || !session) {
+        return;
+    }
+
+    try {
+        await adoptAccountData();
+    } catch (error) {
+        console.error("Unable to load the account wishlist:", error);
+        showAppMessage(getAccountErrorText(error));
+    }
+}
+
+function syncWhenBack() {
+    if (session && !document.hidden && (syncMeta.dirty || Date.now() - lastSyncAt > 15000)) {
+        syncNow();
+    }
+}
+
+document.addEventListener("visibilitychange", syncWhenBack);
+window.addEventListener("online", syncWhenBack);
+
+// Logging in or out in one tab updates the others
+window.addEventListener("storage", function (event) {
+    if (event.key !== sessionStorageKey || !isAccountConfigured()) {
+        return;
+    }
+    const stored = readStoredSession();
+    const storedUserId = stored ? stored.userId : "";
+    if (storedUserId !== (session ? session.userId : "")) {
+        location.reload();
+    } else if (stored) {
+        session = stored;
+    }
+});
+
 loadTheme();
 readFeatureSettings();
 buildFeaturesMenu();
@@ -7565,6 +8481,8 @@ document.body.classList.add("is-booting");
 setTimeout(function () {
     document.body.classList.remove("is-booting");
 }, 900);
+
+startAccounts();
 
 setInterval(updateCoolOffTimers, 30000);
 document.addEventListener("visibilitychange", function () {
