@@ -158,6 +158,9 @@ let products = [];
 let monthlyBudget = 10000;
 let monthlyIncome = 0;
 let skippedItems = [];
+// Lists such as "My birthday": { id, name, occasion, date }
+let lists = [];
+let activeListId = "all";
 let activeTheme = "dark";
 let featureSettings = {};
 
@@ -601,7 +604,8 @@ function buildStateSnapshot() {
         products: products,
         monthlyBudget: monthlyBudget,
         monthlyIncome: monthlyIncome,
-        skippedItems: skippedItems
+        skippedItems: skippedItems,
+        lists: lists
     };
 }
 
@@ -717,7 +721,10 @@ function sanitizeProduct(product, index) {
             product.priceHistory,
             product.price,
             createdAt
-        )
+        ),
+        // Picture ("" = none) and the list it belongs to ("" = no list)
+        photo: sanitizePhoto(product.photo),
+        listId: sanitizeListId(product.listId)
     };
 }
 
@@ -816,6 +823,7 @@ function readSavedState() {
 
         products = sanitizeProducts(state.products);
         skippedItems = sanitizeSkippedItems(state.skippedItems);
+        lists = sanitizeLists(state.lists);
 
 
     } catch (error) {
@@ -1493,6 +1501,7 @@ function openCategoryInWishlist(categoryValue) {
     if (statusFilter) {
         statusFilter.value = "wanted";
     }
+    activeListId = "all";
 
     renderWishlist();
     showView("wishlist");
@@ -1676,7 +1685,8 @@ function getVisibleProducts() {
             return (
                 matchesSearch &&
                 matchesCategory &&
-                matchesStatus
+                matchesStatus &&
+                isInActiveList(product)
             );
         });
 
@@ -1956,6 +1966,7 @@ function pruneCardSelections() {
 
 function renderWishlistContent() {
 
+    renderLists();
     syncWishlistViewControls();
 
     if (wishlistViewMode === "map") {
@@ -2581,6 +2592,7 @@ function createWishlistCardElement(product, remainingBudget) {
         }
         priceWrap.append(workTime);
 
+        addProductPhoto(card, product.photo);
         card.append(
             createCategoryIcon(product.category),
             details,
@@ -5876,6 +5888,18 @@ productForm.addEventListener(
         }
 
 
+        const photo = productPhotoField.read();
+
+        if (photo === null) {
+
+            showFormMessage(PHOTO_LINK_ERROR);
+
+            productPhotoField.focus();
+
+            return;
+        }
+
+
         // ------------------------------
         // DUPLICATE CHECK
         // ------------------------------
@@ -5966,7 +5990,13 @@ productForm.addEventListener(
                 targetPrice,
 
             priceHistory:
-                [{ price: price, at: createdAt }]
+                [{ price: price, at: createdAt }],
+
+            photo:
+                photo,
+
+            listId:
+                sanitizeListId(productListInput.value)
         };
 
         const submitButtonRect =
@@ -5980,6 +6010,9 @@ productForm.addEventListener(
         products.push(
             newProduct
         );
+
+        // Show the list that the new item is in
+        activeListId = newProduct.listId || "all";
 
 
         // ------------------------------
@@ -6001,6 +6034,9 @@ productForm.addEventListener(
         // ------------------------------
 
         productForm.reset();
+        productPhotoField.set("");
+        fillListSelect(productListInput, activeListId);
+        autoFilledName = "";
         categoryTouched = false;
 
         showFormMessage("");
@@ -6055,6 +6091,8 @@ function openEditModal(product) {
         getCoolOffStatus(product) === "active"
             ? `Keep current (${formatTimeLeft(product.coolOffUntil - Date.now())})`
             : "Keep as it is";
+    editPhotoField.set(product.photo);
+    fillListSelect(editListInput, product.listId);
     editFormMessage.textContent = "";
 
     editModal.showModal();
@@ -6136,6 +6174,13 @@ editForm.addEventListener("submit", function (event) {
         return;
     }
 
+    const photo = editPhotoField.read();
+    if (photo === null) {
+        editFormMessage.textContent = PHOTO_LINK_ERROR;
+        editPhotoField.focus();
+        return;
+    }
+
     // Duplicate name check — allow the same name as the item being edited
     const duplicate = products.some(function (p) {
         return p.id !== editingProduct.id &&
@@ -6161,6 +6206,8 @@ editForm.addEventListener("submit", function (event) {
     editingProduct.priority   = priority;
     editingProduct.notes      = notes;
     editingProduct.targetDate = targetDate;
+    editingProduct.photo      = photo;
+    editingProduct.listId     = sanitizeListId(editListInput.value);
     if (editSavedAmountInput) {
         editingProduct.savedAmount = Math.max(0, Number(editSavedAmountInput.value) || 0);
     }
@@ -6337,6 +6384,7 @@ function importData(file) {
             monthlyBudget = data.monthlyBudget;
             monthlyIncome = data.monthlyIncome;
             skippedItems = data.skippedItems;
+            lists = data.lists;
             if (data.features !== undefined) {
                 featureSettings = validateFeatureSettings(data.features);
                 saveFeatureSettings();
@@ -6357,6 +6405,7 @@ function importData(file) {
                     : monthlyBudget,
             monthlyIncome: sanitizeMonthlyIncome(state.monthlyIncome),
             skippedItems: sanitizeSkippedItems(state.skippedItems),
+            lists: sanitizeLists(state.lists),
             features: state.features
         });
 
@@ -7857,6 +7906,8 @@ function getAccountErrorText(error) {
         signup_disabled: "New accounts are turned off right now.",
         PGRST205: "The database is not set up yet.",
         PGRST202: "The database is not set up yet.",
+        "42703": "The database is not set up yet.",
+        PGRST204: "The database is not set up yet.",
         "42P01": "The database is not set up yet.",
         "42501": "The database permissions are not set up yet.",
         session_missing: "Your login ended. Log in again."
@@ -7994,6 +8045,7 @@ function applyStateData(data) {
 
     products = sanitizeProducts(Array.isArray(source.products) ? source.products : []);
     skippedItems = sanitizeSkippedItems(source.skippedItems);
+    lists = sanitizeLists(source.lists);
     monthlyBudget = Number.isFinite(source.monthlyBudget) && source.monthlyBudget > 0
         ? source.monthlyBudget
         : DEFAULT_MONTHLY_BUDGET;
@@ -8035,6 +8087,7 @@ function mergeStateData(first, second) {
 
     return Object.assign({}, second, first, {
         skippedItems: skipped,
+        lists: mergeById(sanitizeLists(first.lists), sanitizeLists(second.lists)).slice(0, MAX_LISTS),
         products: mergeById(
             sanitizeProducts(listOf(first.products)),
             sanitizeProducts(listOf(second.products))
@@ -8885,17 +8938,50 @@ const MAX_SHARE_NAME_LENGTH = 40;
 // The saved share row ({ token, name }), or null when sharing is off
 let activeShare = null;
 let isShareBusy = false;
+// Which list the open share window is for ("" = all items)
+let shareListId = "";
+// False when supabase-setup.sql was not run again yet: only all items can be shared
+let hasListShares = true;
 
-function getShareTitle(name) {
+function getShareTitle(name, listName = "") {
+    if (listName !== "") {
+        return name ? `${name}: ${listName}` : listName;
+    }
     return name ? `${name}'s wishlist` : "My wishlist";
+}
+
+function getShareListName() {
+    const list = findList(shareListId);
+    return list ? list.name : "";
 }
 
 function getShareLink(token) {
     return `${PUBLIC_SITE_URL}#share=${token}`;
 }
 
+function usesListShares() {
+    return hasListShares || shareListId !== "";
+}
+
 function getSharePath() {
-    return `/rest/v1/wishlist_shares?select=token,name&user_id=eq.${encodeURIComponent(session.userId)}`;
+    const path = `/rest/v1/wishlist_shares?select=token,name&user_id=eq.${encodeURIComponent(session.userId)}`;
+    return usesListShares() ? `${path}&list_id=eq.${encodeURIComponent(shareListId)}` : path;
+}
+
+async function fetchShares() {
+    hasListShares = true;
+    try {
+        return await userRequest(getSharePath());
+    } catch (error) {
+        if (error.code !== "42703") {
+            throw error;
+        }
+        hasListShares = false;
+        if (shareListId !== "") {
+            throw error;
+        }
+        return userRequest(getSharePath());
+    }
 }
 
 function setShareMessage(text, isSuccess = false) {
@@ -8917,7 +9003,7 @@ function drawSharePoster(share) {
     const font = getComputedStyle(document.body).fontFamily;
     const context = sharePoster.getContext("2d");
     const width = sharePoster.width;
-    const title = getShareTitle(share.name);
+    const title = getShareTitle(share.name, getShareListName());
 
     context.fillStyle = paper;
     context.fillRect(0, 0, width, sharePoster.height);
@@ -8954,7 +9040,7 @@ function renderShareModal() {
 
     shareIntro.textContent = !session
         ? "Log in first. Your QR code then always opens your latest wishlist."
-        : "Anyone with your QR code or link can see the name, price, category, priority and shop link of items you still want. Your budget, income, savings, notes and email stay private.";
+        : `Anyone with this QR code or link can see the name, price, photo, category, priority and shop link of items you still want${shareListId === "" ? " in all your lists" : ` in "${getShareListName()}"`}. Your budget, income, savings, notes and email stay private.`;
     shareLoginButton.hidden = Boolean(session);
     shareForm.hidden = !session;
     shareResult.hidden = !isShared;
@@ -8966,7 +9052,7 @@ function renderShareModal() {
 
     const link = getShareLink(activeShare.token);
     drawSharePoster(activeShare);
-    sharePoster.setAttribute("aria-label", `QR code for ${getShareTitle(activeShare.name)}`);
+    sharePoster.setAttribute("aria-label", `QR code for ${getShareTitle(activeShare.name, getShareListName())}`);
     shareLinkInput.value = link;
     sharePreviewLink.href = link;
     shareSendButton.hidden = typeof navigator.share !== "function";
@@ -8974,6 +9060,7 @@ function renderShareModal() {
 
 async function openShareModal() {
     activeShare = null;
+    shareListId = findList(activeListId) ? activeListId : "";
     shareNameInput.value = "";
     setShareMessage("");
     renderShareModal();
@@ -8985,15 +9072,20 @@ async function openShareModal() {
     setShareBusy(true);
     setShareMessage("Loading...", true);
     try {
-        const rows = await userRequest(getSharePath());
+        const rows = await fetchShares();
         activeShare = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
         shareNameInput.value = activeShare ? activeShare.name : "";
         setShareMessage("");
     } catch (error) {
-        setShareMessage(getAccountErrorText(error));
+        setShareMessage(
+            hasListShares
+                ? getAccountErrorText(error)
+                : "Sharing a single list is not ready yet. Choose All items to share everything."
+        );
     } finally {
         setShareBusy(false);
         renderShareModal();
+        shareForm.hidden = shareForm.hidden || (!hasListShares && shareListId !== "");
     }
 }
 
@@ -9004,7 +9096,10 @@ async function saveShare(name) {
         try {
             const rows = await userRequest("/rest/v1/wishlist_shares?select=token,name", {
                 method: "POST",
-                body: { user_id: session.userId, name: name },
+                body: Object.assign(
+                    { user_id: session.userId, name: name },
+                    usesListShares() ? { list_id: shareListId } : {}
+                ),
                 headers: { Prefer: "return=representation" }
             });
             return rows[0];
@@ -9088,7 +9183,7 @@ shareCopyButton.addEventListener("click", async function () {
 shareSendButton.addEventListener("click", async function () {
     try {
         await navigator.share({
-            title: getShareTitle(activeShare.name),
+            title: getShareTitle(activeShare.name, getShareListName()),
             url: shareLinkInput.value
         });
     } catch (error) {
@@ -9108,7 +9203,7 @@ shareDownloadButton.addEventListener("click", function () {
 shareStopButton.addEventListener("click", async function () {
     if (
         isShareBusy ||
-        !window.confirm("Stop sharing? This QR code and link will stop working for everyone, and cannot be turned on again. Gifts booked by friends are also cleared. You can create a new one.")
+        !window.confirm("Stop sharing? This QR code and link will stop working for everyone, and cannot be turned on again. If this is your last link, gifts booked by friends are also cleared. You can create a new one.")
     ) {
         return;
     }
@@ -9131,6 +9226,7 @@ shareStopButton.addEventListener("click", async function () {
 const sharedTitle = document.querySelector("#shared-title");
 const sharedDescription = document.querySelector("#shared-description");
 const sharedItems = document.querySelector("#shared-items");
+const sharedCountdown = document.querySelector("#shared-countdown");
 const sharedOwnButton = document.querySelector("#shared-own");
 const sharedToken = readSharedToken();
 
@@ -9158,6 +9254,10 @@ function sanitizeSharedItems(rawItems) {
                 // Older items may have a number as id
                 id: ["string", "number"].includes(typeof item.id) ? String(item.id) : "",
                 bookedBy: typeof item.bookedBy === "string" ? item.bookedBy : "",
+                pledged: Number.isFinite(item.pledged) && item.pledged > 0 ? item.pledged : 0,
+                pledgedBy: (Array.isArray(item.pledgedBy) ? item.pledgedBy : [])
+                    .filter(function (name) { return typeof name === "string"; }),
+                photo: sanitizePhoto(item.photo),
                 name: item.name,
                 price: item.price,
                 url: getSafeHttpUrl(item.url),
@@ -9191,6 +9291,7 @@ function createSharedCard(item, index, isOwner) {
     price.className = "shared-card-price";
     price.textContent = formatRupees(item.price);
 
+    addProductPhoto(card, item.photo);
     card.append(createCategoryIcon(item.category), badge, name, category, price);
 
     if (item.url !== "") {
@@ -9214,6 +9315,7 @@ function showSharedNotice(title, text, canRetry) {
     sharedDescription.textContent = text;
     sharedItems.textContent = "";
     sharedGiftNote.hidden = true;
+    sharedCountdown.hidden = true;
 
     if (canRetry) {
         const retry = document.createElement("button");
@@ -9246,9 +9348,14 @@ async function loadSharedWishlist() {
     }
 
     const items = sanitizeSharedItems(shared.items);
-    const title = typeof shared.name === "string" && shared.name !== ""
-        ? getShareTitle(shared.name)
+    const ownerName = typeof shared.name === "string" ? shared.name : "";
+    const listName = typeof shared.listName === "string" ? shared.listName : "";
+    const title = ownerName !== "" || listName !== ""
+        ? getShareTitle(ownerName, listName)
         : "A shared wishlist";
+    const countdown = getCountdownText(
+        getDaysUntilOccasion(getValidatedOccasion(shared.occasion), sanitizeTargetDate(shared.date))
+    );
     const total = items.reduce(function (sum, item) { return sum + item.price; }, 0);
 
     document.title = title;
@@ -9259,13 +9366,15 @@ async function loadSharedWishlist() {
             : `${items.length} item${items.length === 1 ? "" : "s"} · ${formatRupees(total)} in total`,
         false
     );
+    sharedCountdown.hidden = countdown === "";
+    sharedCountdown.textContent = countdown;
     // Items only have an id once gift booking is set up in the database
     sharedGiftNote.hidden = !items.some(function (item) {
         return item.id !== "";
     });
     sharedGiftNote.textContent = shared.isOwner === true
         ? "This is your own list. Friends can book gifts here, but we hide that from you to keep the surprise."
-        : "Want to give one of these? Book it, so nobody else buys the same gift.";
+        : "Want to give one of these? Book it, so nobody else buys the same gift. You can also share the cost with friends.";
     sharedItems.append(...items.map(function (item, index) {
         return createSharedCard(item, index, shared.isOwner === true);
     }));
@@ -9287,6 +9396,12 @@ const giftForm = document.querySelector("#gift-form");
 const giftNameInput = document.querySelector("#gift-name");
 const giftMessage = document.querySelector("#gift-message");
 const giftSubmit = document.querySelector("#gift-submit");
+const giftWholeLabel = document.querySelector("#gift-whole-label");
+const giftWholeInput = document.querySelector("#gift-whole");
+const giftPartInput = document.querySelector("#gift-part");
+const giftAmountField = document.querySelector("#gift-amount-field");
+const giftAmountInput = document.querySelector("#gift-amount");
+const giftAmountHint = document.querySelector("#gift-amount-hint");
 
 let giftItem = null;
 let isGiftBusy = false;
@@ -9334,31 +9449,45 @@ function saveGiftSecret(itemId, secret) {
     writeStoredJson(giftsStorageKey, saved);
 }
 
+// The part of the price nobody has promised yet
+function getGiftAmountLeft(item) {
+    return Math.max(0, Math.round((item.price - item.pledged) * 100) / 100);
+}
+
+function createGiftProgress(item) {
+    const wrap = document.createElement("div");
+    wrap.className = "gift-progress";
+    const bar = document.createElement("progress");
+    bar.max = item.price;
+    bar.value = item.pledged;
+    bar.setAttribute("aria-label", `Promised for ${item.name}`);
+    const text = document.createElement("p");
+    text.textContent = `${formatRupees(item.pledged)} of ${formatRupees(item.price)} promised by ${item.pledgedBy.join(", ")}`;
+    wrap.append(bar, text);
+    return wrap;
+}
+
 function addGiftControls(card, item) {
     const secret = readGiftSecret(item.id);
+    const isBooked = item.bookedBy !== "" || (item.pledged > 0 && getGiftAmountLeft(item) < 1);
+    const isMine = secret !== "" && (item.bookedBy !== "" || item.pledged > 0);
 
-    if (item.bookedBy === "") {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "primary-button shared-card-link";
-        button.textContent = "I'll gift this";
-        button.setAttribute("aria-label", `I'll gift ${item.name}`);
-        button.addEventListener("click", function () {
-            openGiftModal(item);
-        });
-        card.append(button);
-        return;
+    if (item.pledged > 0) {
+        card.append(createGiftProgress(item));
+    }
+    if (isBooked || isMine) {
+        card.classList.add("is-booked");
+        const note = document.createElement("p");
+        note.className = "gift-booked-note";
+        if (item.bookedBy !== "") {
+            note.textContent = isMine ? "You are gifting this" : `Booked by ${item.bookedBy}`;
+        } else {
+            note.textContent = isMine ? "You are part of this gift" : "Friends are giving this together";
+        }
+        card.append(note);
     }
 
-    card.classList.add("is-booked");
-    const note = document.createElement("p");
-    note.className = "gift-booked-note";
-    note.textContent = secret === ""
-        ? `Booked by ${item.bookedBy}`
-        : "You are gifting this";
-    card.append(note);
-
-    if (secret !== "") {
+    if (isMine) {
         const cancel = document.createElement("button");
         cancel.type = "button";
         cancel.className = "text-button shared-card-link";
@@ -9368,8 +9497,25 @@ function addGiftControls(card, item) {
             cancelGift(item, secret, cancel);
         });
         card.append(cancel);
+    } else if (!isBooked) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "primary-button shared-card-link";
+        button.textContent = item.pledged > 0 ? "Join this gift" : "I'll gift this";
+        button.setAttribute("aria-label", `${button.textContent}: ${item.name}`);
+        button.addEventListener("click", function () {
+            openGiftModal(item);
+        });
+        card.append(button);
     }
 }
+
+function updateGiftChoice() {
+    giftAmountField.hidden = !giftPartInput.checked;
+}
+
+giftWholeInput.addEventListener("change", updateGiftChoice);
+giftPartInput.addEventListener("change", updateGiftChoice);
 
 function setGiftMessage(text) {
     giftMessage.textContent = text;
@@ -9378,6 +9524,13 @@ function setGiftMessage(text) {
 function openGiftModal(item) {
     giftItem = item;
     giftItemName.textContent = `${item.name} · ${formatRupees(item.price)}`;
+    // Once friends share a gift, only the missing part can be given
+    giftWholeLabel.hidden = item.pledged > 0;
+    giftWholeInput.checked = item.pledged === 0;
+    giftPartInput.checked = item.pledged > 0;
+    giftAmountInput.value = "";
+    giftAmountHint.textContent = `${formatRupees(getGiftAmountLeft(item))} is still open. No money is paid here: agree with your friends who buys it.`;
+    updateGiftChoice();
     setGiftMessage("");
     giftModal.showModal();
     giftNameInput.focus();
@@ -9414,13 +9567,22 @@ giftForm.addEventListener("submit", async function (event) {
         return;
     }
 
+    const isPart = giftPartInput.checked;
+    const amount = Number(giftAmountInput.value);
+    if (isPart && !(amount >= 1 && amount <= getGiftAmountLeft(item))) {
+        setGiftMessage(`Enter an amount from ₹1 to ${formatRupees(getGiftAmountLeft(item))}.`);
+        giftAmountInput.focus();
+        return;
+    }
+
     isGiftBusy = true;
     giftSubmit.disabled = true;
     setGiftMessage("");
     try {
         const secret = await sharedRequest("claim_gift", {
             gift_item: item.id,
-            gift_name: name
+            gift_name: name,
+            gift_amount: isPart ? amount : null
         });
         if (typeof secret === "string") {
             saveGiftSecret(item.id, secret);
@@ -9437,8 +9599,8 @@ giftForm.addEventListener("submit", async function (event) {
         }
         showAppMessage(
             typeof secret === "string"
-                ? `Booked! You are gifting ${item.name}.`
-                : "This gift is not available any more. Please choose another one."
+                ? `Booked! You are ${isPart ? "part of the gift" : "gifting"}: ${item.name}.`
+                : "Someone was faster, so this is not available any more. The list is up to date now."
         );
     } catch (error) {
         setGiftMessage(getAccountErrorText(error));
@@ -9490,6 +9652,8 @@ async function refreshGiftCount() {
 window.addEventListener("hashchange", function () {
     if (readSharedToken() !== sharedToken) {
         location.reload();
+    } else if (sharedToken === "") {
+        openIncomingProduct();
     }
 });
 
@@ -9856,6 +10020,753 @@ document.addEventListener("keydown", function (event) {
     }
 });
 
+// ------------------------------------------
+// 27i. PRODUCT PHOTOS
+// ------------------------------------------
+
+const MAX_PHOTO_LINK_LENGTH = 2000;
+const MAX_PHOTO_DATA_LENGTH = 60000;
+const PHOTO_TARGET_LENGTH = 26000;
+// The online copy may hold about 1 MB, so stop adding pictures before that
+const MAX_STATE_BYTES = 900000;
+const PHOTO_LINK_ERROR = "The photo link must start with https://.";
+
+// Only https links and small pictures made by this site are allowed.
+function sanitizePhoto(value) {
+    if (typeof value !== "string") {
+        return "";
+    }
+    if (
+        value.length <= MAX_PHOTO_DATA_LENGTH &&
+        /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+    ) {
+        return value;
+    }
+    if (value.length > MAX_PHOTO_LINK_LENGTH || !getSafeHttpUrl(value).startsWith("https://")) {
+        return "";
+    }
+    const link = new URL(value.trim());
+    return link.username === "" && link.password === "" ? link.href : "";
+}
+
+function createPhotoImage(photo) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.decoding = "async";
+    image.loading = "lazy";
+    // The shop does not need to know which page shows its picture
+    image.referrerPolicy = "no-referrer";
+    image.src = photo;
+    return image;
+}
+
+function addProductPhoto(card, photo) {
+    if (photo === "") {
+        return;
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "product-photo";
+    const image = createPhotoImage(photo);
+    // A picture that no longer exists should not leave an empty box
+    image.addEventListener("error", function () {
+        wrap.remove();
+        card.classList.remove("has-photo");
+    });
+    wrap.append(image);
+    card.classList.add("has-photo");
+    card.append(wrap);
+}
+
+// Makes a small copy. Drawing it again also removes hidden details such as
+// the place where the photo was taken.
+async function shrinkPhoto(file) {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    try {
+        for (const size of [480, 400, 320, 240]) {
+            const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+            const context = canvas.getContext("2d");
+            context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--qr-paper").trim();
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+            for (const quality of [0.8, 0.65, 0.5]) {
+                let result = canvas.toDataURL("image/webp", quality);
+                if (!result.startsWith("data:image/webp")) {
+                    result = canvas.toDataURL("image/jpeg", quality);
+                }
+                if (result.length <= PHOTO_TARGET_LENGTH) {
+                    return result;
+                }
+            }
+        }
+    } finally {
+        bitmap.close();
+    }
+    return sanitizePhoto(canvas.toDataURL("image/jpeg", 0.4));
+}
+
+function hasRoomForPhoto(photo) {
+    return new Blob([JSON.stringify(buildStateSnapshot())]).size + photo.length <= MAX_STATE_BYTES;
+}
+
+// Controls one photo field: a link, or a picture from this device.
+function createPhotoField(prefix, showMessage) {
+    const input = document.querySelector(`#${prefix}-photo`);
+    const preview = document.querySelector(`#${prefix}-photo-preview`);
+    const chooseButton = document.querySelector(`#${prefix}-photo-choose`);
+    const removeButton = document.querySelector(`#${prefix}-photo-remove`);
+    const fileInput = document.querySelector(`#${prefix}-photo-file`);
+    let devicePhoto = "";
+    let latestChoice = 0;
+
+    function update() {
+        const photo = devicePhoto || sanitizePhoto(input.value);
+        preview.textContent = "";
+        if (photo !== "") {
+            const image = createPhotoImage(photo);
+            image.addEventListener("error", function () {
+                preview.textContent = "No preview";
+            });
+            preview.append(image);
+        }
+        removeButton.hidden = devicePhoto === "" && input.value === "";
+        input.placeholder = devicePhoto === ""
+            ? "Photo link, starting with https://"
+            : "Using the photo from your device";
+    }
+
+    function set(photo) {
+        latestChoice += 1;
+        devicePhoto = photo.startsWith("data:") ? photo : "";
+        input.value = devicePhoto === "" ? photo : "";
+        update();
+    }
+
+    input.addEventListener("input", function () {
+        latestChoice += 1;
+        devicePhoto = "";
+        update();
+    });
+    chooseButton.addEventListener("click", function () {
+        fileInput.value = "";
+        fileInput.click();
+    });
+    removeButton.addEventListener("click", function () {
+        set("");
+        chooseButton.focus();
+    });
+    fileInput.addEventListener("change", async function () {
+        const file = fileInput.files[0];
+        if (!file) {
+            return;
+        }
+        latestChoice += 1;
+        const choice = latestChoice;
+        showMessage("");
+        try {
+            const photo = await shrinkPhoto(file);
+            if (choice !== latestChoice) {
+                return;
+            }
+            if (!hasRoomForPhoto(photo)) {
+                showMessage("There is no room for more photos from your device. Use a photo link instead.");
+                return;
+            }
+            set(photo);
+        } catch (error) {
+            console.error("Unable to read the photo:", error);
+            showMessage("This photo could not be opened. Choose a JPG, PNG or WebP picture.");
+        }
+    });
+
+    return {
+        set: set,
+        focus: function () { input.focus(); },
+        // "" = no photo, null = the link is not valid
+        read: function () {
+            if (devicePhoto !== "") {
+                return devicePhoto;
+            }
+            return input.value.trim() === "" ? "" : sanitizePhoto(input.value) || null;
+        }
+    };
+}
+
+const productPhotoField = createPhotoField("product", showFormMessage);
+const editPhotoField = createPhotoField("edit", function (text) {
+    editFormMessage.textContent = text;
+});
+
+// ------------------------------------------
+// 27j. QUICK ADD (LINKS, SHOP BUTTON, PHONE SHARE)
+// ------------------------------------------
+
+const MAX_FILLED_NAME_LENGTH = 120;
+const bookmarkletLink = document.querySelector("#bookmarklet");
+const installButton = document.querySelector("#install-app");
+
+let autoFilledName = "";
+let installPrompt = null;
+
+function cleanProductName(value) {
+    const text = String(value).replace(/\s+/g, " ").trim();
+    if (text.length <= MAX_FILLED_NAME_LENGTH) {
+        return text;
+    }
+    return text.slice(0, MAX_FILLED_NAME_LENGTH).replace(/\s+\S*$/, "");
+}
+
+// Most shops write the product name in the link: /blue-running-shoes/p/123
+function getNameFromLink(rawUrl) {
+    const safeUrl = getSafeHttpUrl(rawUrl);
+    if (safeUrl === "") {
+        return "";
+    }
+    let best = "";
+    for (const part of new URL(safeUrl).pathname.split("/")) {
+        if (part.includes("=")) {
+            continue;
+        }
+        let words;
+        try {
+            words = decodeURIComponent(part);
+        } catch {
+            continue;
+        }
+        words = words
+            .replace(/\.(html?|php|aspx?)$/i, "")
+            .split(/[-_+\s]+/)
+            .filter(function (word) {
+                return word !== "" && !/^\d{5,}$/.test(word);
+            });
+        const isName = words.length >= 2 && words.some(function (word) {
+            return /\p{L}{3}/u.test(word);
+        });
+        if (isName && words.join(" ").length > best.length) {
+            best = words.join(" ");
+        }
+    }
+    return cleanProductName(best.charAt(0).toUpperCase() + best.slice(1));
+}
+
+function setProductName(name) {
+    productNameInput.value = name;
+    autoFilledName = name;
+    // Lets the category suggestion run as if the name was typed
+    productNameInput.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+productLinkInput.addEventListener("input", function () {
+    const name = getNameFromLink(productLinkInput.value);
+    const canReplace =
+        productNameInput.value.trim() === "" || productNameInput.value === autoFilledName;
+    if (name !== "" && canReplace) {
+        setProductName(name);
+    }
+});
+
+// Runs on the shop's page, not on this site: it reads the product there and
+// opens this site with the form filled in. It must not use anything from outside.
+function collectProductFromPage(siteUrl) {
+    let product = null;
+    const search = function (value) {
+        if (product || !value || typeof value !== "object") {
+            return;
+        }
+        if ([].concat(value["@type"]).includes("Product")) {
+            product = value;
+            return;
+        }
+        Object.values(value).forEach(search);
+    };
+    document.querySelectorAll('script[type="application/ld+json"]').forEach(function (script) {
+        try {
+            search(JSON.parse(script.textContent));
+        } catch {
+            // Some shops write broken data; the other places below still work
+        }
+    });
+    product = product || {};
+
+    const first = function (value) {
+        return Array.isArray(value) ? value[0] : value;
+    };
+    const meta = function (names) {
+        for (const name of names) {
+            const tag = document.querySelector(`meta[property="${name}"],meta[name="${name}"],meta[itemprop="${name}"]`);
+            if (tag && tag.content) {
+                return tag.content;
+            }
+        }
+        return "";
+    };
+    const textOf = function (selector) {
+        const element = document.querySelector(selector);
+        return element ? element.textContent.trim() : "";
+    };
+
+    const offer = first(product.offers) || {};
+    const spec = first(offer.priceSpecification) || {};
+    const currency = offer.priceCurrency || spec.priceCurrency ||
+        meta(["product:price:currency", "og:price:currency"]) || "INR";
+    let price = offer.price || offer.lowPrice || spec.price ||
+        meta(["product:price:amount", "og:price:amount", "price"]) ||
+        textOf(".a-price .a-offscreen");
+    if (!price) {
+        // The biggest amount in rupees on the page is almost always the price
+        let biggest = 0;
+        document.querySelectorAll("div,span,strong,b,p,h1,h2,h3").forEach(function (element) {
+            const text = element.childElementCount < 3 ? element.textContent.trim() : "";
+            if (text.length < 20 && /^(₹|Rs\.?)\s*\d[\d,]*(\.\d+)?$/.test(text)) {
+                const size = parseFloat(getComputedStyle(element).fontSize);
+                if (size > biggest) {
+                    biggest = size;
+                    price = text;
+                }
+            }
+        });
+    }
+
+    const image = first(product.image) || meta(["og:image"]) ||
+        (document.querySelector("#landingImage") || {}).src || "";
+    const canonical = document.querySelector('link[rel="canonical"]');
+    const item = {
+        name: String(product.name || textOf("#productTitle") || meta(["og:title"]) || document.title).slice(0, 300),
+        url: (canonical && canonical.href) || location.href,
+        price: currency === "INR" ? String(price || "") : "",
+        photo: String((image && (image.url || image.contentUrl)) || image)
+    };
+    window.open(`${siteUrl}#add=${encodeURIComponent(JSON.stringify(item))}`, "_blank", "noopener");
+}
+
+function parsePrice(value) {
+    const match = String(value).replace(/,/g, "").match(/\d+(\.\d+)?/);
+    const price = match ? Number(match[0]) : 0;
+    return Number.isFinite(price) && price > 0 && price < 1e9 ? price : 0;
+}
+
+// Reads a product sent by the shop button (after #) or by the phone's Share
+// menu (after ?). Everything in it comes from outside, so nothing is trusted.
+function readIncomingProduct() {
+    const added = new URLSearchParams(location.hash.slice(1)).get("add");
+    if (added !== null) {
+        try {
+            const item = JSON.parse(added);
+            return {
+                name: cleanProductName(typeof item.name === "string" ? item.name : ""),
+                url: getSafeHttpUrl(item.url),
+                price: parsePrice(item.price),
+                photo: sanitizePhoto(item.photo)
+            };
+        } catch {
+            return { name: "", url: "", price: 0, photo: "" };
+        }
+    }
+
+    const params = new URLSearchParams(location.search);
+    const shared = ["url", "text", "title"].map(function (key) {
+        return params.get(key) || "";
+    });
+    if (shared.every(function (text) { return text === ""; })) {
+        return null;
+    }
+    const links = shared.join(" ").match(/https?:\/\/\S+/i);
+    const url = links ? getSafeHttpUrl(links[0]) : "";
+    const words = (shared[1].replace(/https?:\/\/\S+/gi, " ").trim() || shared[2])
+        .replace(/^\s*(hey[,!]?\s*)?(take a look at|check out|look at)\s+(this\s+)?/i, "")
+        .replace(/\s+(on|at|from)\s+(flipkart|amazon|myntra|ajio|meesho|nykaa)\b.*$/i, "");
+    return {
+        name: cleanProductName(words) || getNameFromLink(url),
+        url: url,
+        price: 0,
+        photo: ""
+    };
+}
+
+function openIncomingProduct() {
+    const item = readIncomingProduct();
+    if (!item) {
+        return;
+    }
+    history.replaceState(null, "", location.pathname);
+
+    if (item.name === "" && item.url === "") {
+        showAppMessage("No product was found on that page. You can type it in yourself.");
+    } else {
+        showAppMessage("Check the details, then press Add to Wishlist.");
+    }
+    categoryTouched = false;
+    productLinkInput.value = item.url;
+    setProductName(item.name);
+    productPriceInput.value = item.price > 0 ? String(item.price) : "";
+    productPhotoField.set(item.photo);
+    showFormMessage("");
+
+    showView("dashboard");
+    productForm.scrollIntoView({ block: "start" });
+    const nextInput = [productNameInput, productLinkInput, productPriceInput].find(function (input) {
+        return input.value === "";
+    });
+    (nextInput || productForm.querySelector(".primary-button")).focus({ preventScroll: true });
+}
+
+bookmarkletLink.setAttribute(
+    "href",
+    `javascript:${encodeURIComponent(`(${collectProductFromPage})(${JSON.stringify(location.origin + location.pathname)})`)}`
+);
+bookmarkletLink.addEventListener("click", function (event) {
+    event.preventDefault();
+    showAppMessage("Drag this button to your bookmarks bar, then click it on a shop's product page.");
+});
+
+// ----- Install as an app -----
+
+window.addEventListener("beforeinstallprompt", function (event) {
+    event.preventDefault();
+    installPrompt = event;
+    installButton.hidden = false;
+});
+
+window.addEventListener("appinstalled", function () {
+    installPrompt = null;
+    installButton.hidden = true;
+});
+
+installButton.addEventListener("click", function () {
+    if (installPrompt) {
+        installPrompt.prompt();
+        installPrompt = null;
+        installButton.hidden = true;
+    }
+});
+
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(function (error) {
+        console.error("Unable to prepare offline use:", error);
+    });
+}
+
+// ------------------------------------------
+// 27k. LISTS AND OCCASIONS
+// ------------------------------------------
+
+const listOccasions = [
+    { value: "birthday", label: "Birthday" },
+    { value: "wedding", label: "Wedding" },
+    { value: "festival", label: "Festival" },
+    { value: "home", label: "New home" },
+    { value: "travel", label: "Travel" },
+    { value: "other", label: "Other" }
+];
+const MAX_LISTS = 20;
+const MAX_LIST_NAME_LENGTH = 40;
+
+const listBar = document.querySelector("#list-bar");
+const listPanel = document.querySelector("#list-panel");
+const listModal = document.querySelector("#list-modal");
+const listModalTitle = document.querySelector("#list-modal-title");
+const listModalClose = document.querySelector("#list-modal-close");
+const listForm = document.querySelector("#list-form");
+const listNameInput = document.querySelector("#list-name");
+const listOccasionInput = document.querySelector("#list-occasion");
+const listDateInput = document.querySelector("#list-date");
+const listMessage = document.querySelector("#list-message");
+const listSubmit = document.querySelector("#list-submit");
+const listDeleteButton = document.querySelector("#list-delete");
+const productListInput = document.querySelector("#product-list");
+const editListInput = document.querySelector("#edit-list");
+
+let editingListId = "";
+
+function sanitizeListId(value) {
+    return typeof value === "string" && /^[a-z0-9-]{1,40}$/i.test(value) ? value : "";
+}
+
+function getValidatedOccasion(value) {
+    return listOccasions.some(function (occasion) { return occasion.value === value; })
+        ? value
+        : "other";
+}
+
+function sanitizeLists(rawLists) {
+    const usedIds = new Set(["all"]);
+    return (Array.isArray(rawLists) ? rawLists : [])
+        .filter(function (list) {
+            const id = list ? sanitizeListId(list.id) : "";
+            if (id === "" || usedIds.has(id) || typeof list.name !== "string" || list.name.trim() === "") {
+                return false;
+            }
+            usedIds.add(id);
+            return true;
+        })
+        .slice(0, MAX_LISTS)
+        .map(function (list) {
+            return {
+                id: list.id,
+                name: list.name.trim().slice(0, MAX_LIST_NAME_LENGTH),
+                occasion: getValidatedOccasion(list.occasion),
+                date: sanitizeTargetDate(list.date)
+            };
+        });
+}
+
+function findList(listId) {
+    return lists.find(function (list) { return list.id === listId; }) || null;
+}
+
+function isInActiveList(product) {
+    return activeListId === "all" || product.listId === activeListId;
+}
+
+// Whole days until the date. Birthdays come back every year.
+function getDaysUntilOccasion(occasion, date) {
+    if (date === "") {
+        return null;
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const day = new Date(`${date}T00:00:00`);
+    if (occasion === "birthday") {
+        const month = day.getMonth();
+        const dayOfMonth = day.getDate();
+        day.setTime(new Date(today.getFullYear(), month, dayOfMonth).getTime());
+        if (day < today) {
+            day.setTime(new Date(today.getFullYear() + 1, month, dayOfMonth).getTime());
+        }
+    }
+    return Math.round((day - today) / DAY_MS);
+}
+
+function getCountdownText(days) {
+    if (days === null) {
+        return "";
+    }
+    if (days === 0) {
+        return "Today!";
+    }
+    if (days === 1) {
+        return "Tomorrow";
+    }
+    return days > 0 ? `${days} days to go` : "This day has passed";
+}
+
+function fillListSelect(select, selectedId) {
+    select.textContent = "";
+    for (const list of [{ id: "", name: "No list" }, ...lists]) {
+        const option = document.createElement("option");
+        option.value = list.id;
+        option.textContent = list.name;
+        select.append(option);
+    }
+    select.value = findList(selectedId) ? selectedId : "";
+}
+
+function createListChip(id, label, count) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `list-chip${id === activeListId ? " is-active" : ""}`;
+    chip.dataset.listId = id;
+    chip.setAttribute("aria-pressed", String(id === activeListId));
+    chip.textContent = `${label} (${count})`;
+    chip.addEventListener("click", function () {
+        activeListId = id;
+        fillListSelect(productListInput, id);
+        renderWishlist();
+        const newChip = Array.from(listBar.children).find(function (element) {
+            return element.dataset.listId === id;
+        });
+        if (newChip) {
+            newChip.focus({ preventScroll: true });
+        }
+    });
+    return chip;
+}
+
+function renderLists() {
+    if (activeListId !== "all" && !findList(activeListId)) {
+        activeListId = "all";
+    }
+    fillListSelect(productListInput, productListInput.value);
+
+    listBar.textContent = "";
+    listBar.append(createListChip("all", "All items", products.length));
+    for (const list of lists) {
+        listBar.append(createListChip(list.id, list.name, products.filter(function (product) {
+            return product.listId === list.id;
+        }).length));
+    }
+
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.className = "list-chip list-chip-new";
+    addButton.textContent = "+ New list";
+    addButton.setAttribute("aria-haspopup", "dialog");
+    addButton.addEventListener("click", function () { openListModal(null); });
+    listBar.append(addButton);
+
+    renderListPanel(findList(activeListId));
+}
+
+function renderListPanel(list) {
+    listPanel.textContent = "";
+    listPanel.hidden = !list;
+    shareButton.textContent = list ? "Share this list with QR code" : "Share with QR code";
+    if (!list) {
+        return;
+    }
+
+    const wanted = products.filter(function (product) {
+        return product.listId === list.id && !product.purchased;
+    });
+    const amountLeft = wanted.reduce(function (sum, product) {
+        return sum + getAmountLeft(product);
+    }, 0);
+    const days = getDaysUntilOccasion(list.occasion, list.date);
+
+    const copy = document.createElement("div");
+    const title = document.createElement("h2");
+    title.textContent = list.name;
+    const summary = document.createElement("p");
+    summary.className = "muted-copy";
+    summary.textContent = wanted.length === 0
+        ? "Nothing left to buy on this list."
+        : `${wanted.length} item${wanted.length === 1 ? "" : "s"} still wanted · ${formatRupees(amountLeft)} left to pay`;
+    copy.append(title, summary);
+
+    if (days !== null && days > 0 && amountLeft > 0) {
+        const plan = document.createElement("p");
+        plan.className = "list-plan";
+        plan.textContent = `Save ${formatRupees(Math.ceil(amountLeft / days))} a day to buy everything in time.`;
+        copy.append(plan);
+    }
+
+    const side = document.createElement("div");
+    side.className = "list-panel-side";
+    if (days !== null) {
+        const countdown = document.createElement("p");
+        countdown.className = "list-countdown";
+        countdown.textContent = getCountdownText(days);
+        side.append(countdown);
+    }
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "secondary-button";
+    edit.textContent = "Edit list";
+    edit.addEventListener("click", function () { openListModal(list); });
+    side.append(edit);
+
+    listPanel.append(copy, side);
+}
+
+function openListModal(list) {
+    if (!list && lists.length >= MAX_LISTS) {
+        showAppMessage(`You can have up to ${MAX_LISTS} lists.`);
+        return;
+    }
+    editingListId = list ? list.id : "";
+    listModalTitle.textContent = list ? "Edit list" : "New list";
+    listSubmit.textContent = list ? "Save list" : "Create list";
+    listDeleteButton.hidden = !list;
+    listNameInput.value = list ? list.name : "";
+    listOccasionInput.value = list ? list.occasion : "birthday";
+    listDateInput.value = list ? list.date : "";
+    listMessage.textContent = "";
+    listModal.showModal();
+    listNameInput.focus();
+}
+
+function deleteList(list) {
+    const index = lists.indexOf(list);
+    const moved = products.filter(function (product) { return product.listId === list.id; });
+    lists.splice(index, 1);
+    moved.forEach(function (product) { product.listId = ""; });
+    activeListId = "all";
+    saveState();
+    render();
+    showUndoMessage(
+        `"${list.name}" deleted. Its items are still in All items. `,
+        `Undo deleting ${list.name}`,
+        function () {
+            lists.splice(index, 0, list);
+            const ids = new Set(moved.map(function (product) { return product.id; }));
+            products.forEach(function (product) {
+                if (ids.has(product.id) && product.listId === "") {
+                    product.listId = list.id;
+                }
+            });
+            activeListId = list.id;
+            saveState();
+            render();
+            showAppMessage(`"${list.name}" restored.`);
+        }
+    );
+}
+
+for (const occasion of listOccasions) {
+    const option = document.createElement("option");
+    option.value = occasion.value;
+    option.textContent = occasion.label;
+    listOccasionInput.append(option);
+}
+
+listForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    const name = listNameInput.value.trim().slice(0, MAX_LIST_NAME_LENGTH);
+    if (name === "") {
+        listMessage.textContent = "Enter a name for the list.";
+        listNameInput.focus();
+        return;
+    }
+    const isTaken = lists.some(function (list) {
+        return list.id !== editingListId && list.name.toLowerCase() === name.toLowerCase();
+    });
+    if (isTaken) {
+        listMessage.textContent = "You already have a list with this name.";
+        listNameInput.focus();
+        return;
+    }
+
+    const values = {
+        name: name,
+        occasion: getValidatedOccasion(listOccasionInput.value),
+        date: sanitizeTargetDate(listDateInput.value)
+    };
+    const existing = findList(editingListId);
+    if (existing) {
+        Object.assign(existing, values);
+    } else {
+        const list = Object.assign({ id: crypto.randomUUID() }, values);
+        lists.push(list);
+        activeListId = list.id;
+        fillListSelect(productListInput, list.id);
+    }
+    saveState();
+    render();
+    listModal.close();
+    showAppMessage(existing ? `"${name}" was updated.` : `"${name}" is ready. New items go into this list.`);
+});
+
+listDeleteButton.addEventListener("click", function () {
+    const list = findList(editingListId);
+    listModal.close();
+    if (list) {
+        deleteList(list);
+    }
+});
+
+listModalClose.addEventListener("click", function () {
+    listModal.close();
+});
+
+listModal.addEventListener("click", function (event) {
+    if (event.target === listModal) {
+        listModal.close();
+    }
+});
+
 loadTheme();
 readFeatureSettings();
 buildFeaturesMenu();
@@ -9876,6 +10787,7 @@ setTimeout(function () {
 }, 900);
 
 if (sharedToken === "") {
+    openIncomingProduct();
     startAccounts();
 } else {
     document.body.classList.add("is-shared-page");

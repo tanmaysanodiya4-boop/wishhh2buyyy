@@ -62,12 +62,21 @@ create table if not exists public.wishlist_shares (
     constraint wishlist_shares_name_length check (char_length(name) <= 40)
 );
 
+-- Each list can have its own link. An empty list_id is the link for all items.
+alter table public.wishlist_shares add column if not exists list_id text not null default '';
+alter table public.wishlist_shares drop constraint if exists wishlist_shares_list_length;
+alter table public.wishlist_shares add constraint wishlist_shares_list_length
+    check (char_length(list_id) <= 40);
+alter table if exists public.gift_claims drop constraint if exists gift_claims_user_id_fkey;
+alter table public.wishlist_shares drop constraint if exists wishlist_shares_pkey;
+alter table public.wishlist_shares add primary key (user_id, list_id);
+
 alter table public.wishlist_shares enable row level security;
 
 -- The token cannot be chosen or changed by the browser.
 revoke all on public.wishlist_shares from anon, authenticated;
 grant select, delete on public.wishlist_shares to authenticated;
-grant insert (user_id, name) on public.wishlist_shares to authenticated;
+grant insert (user_id, name, list_id) on public.wishlist_shares to authenticated;
 grant update (name) on public.wishlist_shares to authenticated;
 
 drop policy if exists "Manage own share" on public.wishlist_shares;
@@ -82,19 +91,51 @@ create policy "Manage own share" on public.wishlist_shares
 
 -- Nobody can open this table directly, not even the owner of the wishlist:
 -- the functions below decide what each person may see.
--- Stopping sharing also deletes the bookings made with that link.
+-- amount is empty when one person gives the whole gift, or the part of the
+-- price a friend wants to give when several friends share one gift.
 create table if not exists public.gift_claims (
-    user_id uuid not null references public.wishlist_shares (user_id) on delete cascade,
+    user_id uuid not null,
     item_id text not null,
     claimer_name text not null,
     claim_secret uuid not null default gen_random_uuid(),
     created_at timestamptz not null default now(),
-    primary key (user_id, item_id),
     constraint gift_claims_name_length check (char_length(claimer_name) between 1 and 40)
 );
 
+alter table public.gift_claims add column if not exists amount numeric(12, 2);
+alter table public.gift_claims drop constraint if exists gift_claims_amount;
+alter table public.gift_claims add constraint gift_claims_amount check (amount is null or amount >= 1);
+alter table public.gift_claims drop constraint if exists gift_claims_pkey;
+alter table public.gift_claims add primary key (claim_secret);
+alter table public.gift_claims drop constraint if exists gift_claims_user_id_fkey;
+alter table public.gift_claims add constraint gift_claims_user_id_fkey
+    foreign key (user_id) references public.wishlists (user_id) on delete cascade;
+create index if not exists gift_claims_item on public.gift_claims (user_id, item_id);
+
 alter table public.gift_claims enable row level security;
 revoke all on public.gift_claims from anon, authenticated;
+
+-- Bookings are cleared once the owner has stopped their last link.
+create or replace function public.clear_gifts_without_share()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+    delete from public.gift_claims c
+    where c.user_id = old.user_id
+        and not exists (
+            select 1 from public.wishlist_shares s where s.user_id = old.user_id
+        );
+    return null;
+end;
+$$;
+
+drop trigger if exists wishlist_shares_clear_gifts on public.wishlist_shares;
+create trigger wishlist_shares_clear_gifts
+    after delete on public.wishlist_shares
+    for each row execute function public.clear_gifts_without_share();
 
 -- Items that are not bought yet, in list order.
 create or replace function public.get_wanted_items(wishlist_data jsonb)
@@ -113,28 +154,102 @@ as $$
     where product.value -> 'purchased' is distinct from 'true'::jsonb;
 $$;
 
--- Books one item. Returns a secret that lets the same person cancel later,
--- or nothing if the item is already booked or no longer on the list.
-create or replace function public.claim_gift(share_token text, gift_item text, gift_name text)
-returns uuid
+-- The details of one list, or nothing if it was deleted.
+create or replace function public.get_list_details(wishlist_data jsonb, wanted_list text)
+returns jsonb
 language sql
+immutable
+set search_path = ''
+as $$
+    select list.value
+    from jsonb_array_elements(
+        case when jsonb_typeof(wishlist_data -> 'lists') = 'array'
+            then wishlist_data -> 'lists'
+            else '[]'::jsonb
+        end
+    ) as list
+    where list.value ->> 'id' = wanted_list
+    limit 1;
+$$;
+
+-- Books a whole gift (no amount) or a part of it. Returns a secret that lets
+-- the same person cancel later, or nothing if that is not possible any more.
+drop function if exists public.claim_gift(text, text, text);
+create or replace function public.claim_gift(
+    share_token text,
+    gift_item text,
+    gift_name text,
+    gift_amount numeric default null
+)
+returns uuid
+language plpgsql
 volatile
 security definer
 set search_path = ''
 as $$
-    insert into public.gift_claims (user_id, item_id, claimer_name)
-    select s.user_id, gift_item, left(btrim(gift_name), 40)
-    from public.wishlist_shares s
-    join public.wishlists w on w.user_id = s.user_id
-    where s.token = share_token
-        and btrim(gift_name) <> ''
-        and (select auth.uid()) is distinct from s.user_id
-        and exists (
-            select 1 from public.get_wanted_items(w.data) wanted
-            where wanted.item ->> 'id' = gift_item
+declare
+    share public.wishlist_shares;
+    wishlist jsonb;
+    price numeric;
+    booked integer;
+    booked_whole boolean;
+    booked_amount numeric;
+    new_secret uuid;
+begin
+    select * into share from public.wishlist_shares s where s.token = share_token;
+    if not found
+        or btrim(coalesce(gift_name, '')) = ''
+        or (select auth.uid()) is not distinct from share.user_id then
+        return null;
+    end if;
+
+    -- One booking at a time per wishlist, so two friends cannot take the same gift
+    select w.data into wishlist from public.wishlists w
+    where w.user_id = share.user_id for update;
+
+    select case when jsonb_typeof(wanted.item -> 'price') = 'number'
+        then (wanted.item ->> 'price')::numeric end
+    into price
+    from public.get_wanted_items(wishlist) wanted
+    where wanted.item ->> 'id' = gift_item
+        and (
+            share.list_id = ''
+            or (
+                wanted.item ->> 'listId' = share.list_id
+                and public.get_list_details(wishlist, share.list_id) is not null
+            )
         )
-    on conflict do nothing
-    returning claim_secret;
+    limit 1;
+    if price is null then
+        return null;
+    end if;
+
+    -- Keeps someone with the link from filling the database
+    if (select count(*) from public.gift_claims c where c.user_id = share.user_id) >= 2000 then
+        return null;
+    end if;
+
+    select count(*), coalesce(bool_or(c.amount is null), false), coalesce(sum(c.amount), 0)
+    into booked, booked_whole, booked_amount
+    from public.gift_claims c
+    where c.user_id = share.user_id and c.item_id = gift_item;
+
+    if gift_amount is null then
+        if booked > 0 then
+            return null;
+        end if;
+    elsif booked_whole
+        or booked >= 30
+        or gift_amount < 1
+        or booked_amount + round(gift_amount, 2) > price then
+        return null;
+    end if;
+
+    insert into public.gift_claims (user_id, item_id, claimer_name, amount)
+    values (share.user_id, gift_item, left(btrim(gift_name), 40), round(gift_amount, 2))
+    returning claim_secret into new_secret;
+    return new_secret;
+end;
 $$;
 
 create or replace function public.cancel_gift(share_token text, gift_item text, gift_secret uuid)
@@ -164,7 +279,7 @@ stable
 security definer
 set search_path = ''
 as $$
-    select count(*)::integer
+    select count(distinct c.item_id)::integer
     from public.gift_claims c
     join public.wishlists w on w.user_id = c.user_id
     where c.user_id = (select auth.uid())
@@ -174,11 +289,13 @@ as $$
         );
 $$;
 
+revoke all on function public.clear_gifts_without_share() from public, anon, authenticated;
+revoke all on function public.get_list_details(jsonb, text) from public, anon, authenticated;
 revoke all on function public.get_wanted_items(jsonb) from public, anon, authenticated;
-revoke all on function public.claim_gift(text, text, text) from public;
+revoke all on function public.claim_gift(text, text, text, numeric) from public;
 revoke all on function public.cancel_gift(text, text, uuid) from public;
 revoke all on function public.get_my_gift_count() from public, anon;
-grant execute on function public.claim_gift(text, text, text) to anon, authenticated;
+grant execute on function public.claim_gift(text, text, text, numeric) to anon, authenticated;
 grant execute on function public.cancel_gift(text, text, uuid) to anon, authenticated;
 grant execute on function public.get_my_gift_count() to authenticated;
 
@@ -195,26 +312,44 @@ as $$
     select jsonb_build_object(
         'name', s.name,
         'isOwner', (select auth.uid()) is not distinct from s.user_id,
+        'listName', list.details -> 'name',
+        'occasion', list.details -> 'occasion',
+        'date', list.details -> 'date',
         'items', coalesce((
             select jsonb_agg(jsonb_build_object(
                 'id', wanted.item -> 'id',
                 'name', wanted.item -> 'name',
                 'price', wanted.item -> 'price',
                 'url', wanted.item -> 'url',
+                'photo', wanted.item -> 'photo',
                 'category', wanted.item -> 'category',
                 'priority', wanted.item -> 'priority',
-                'bookedBy', case when (select auth.uid()) is distinct from s.user_id
-                    then c.claimer_name
-                end
+                'bookedBy', gifts.whole_name,
+                'pledged', gifts.pledged,
+                'pledgedBy', gifts.names
             ) order by wanted.position_number)
             from public.get_wanted_items(w.data) wanted
-            left join public.gift_claims c
-                on c.user_id = s.user_id and c.item_id = wanted.item ->> 'id'
+            left join lateral (
+                select
+                    max(c.claimer_name) filter (where c.amount is null) as whole_name,
+                    sum(c.amount) as pledged,
+                    jsonb_agg(c.claimer_name order by c.created_at)
+                        filter (where c.amount is not null) as names
+                from public.gift_claims c
+                where c.user_id = s.user_id
+                    and c.item_id = wanted.item ->> 'id'
+                    and (select auth.uid()) is distinct from s.user_id
+            ) gifts on true
+            where s.list_id = '' or wanted.item ->> 'listId' = s.list_id
         ), '[]'::jsonb)
     )
     from public.wishlist_shares s
     join public.wishlists w on w.user_id = s.user_id
-    where s.token = share_token;
+    left join lateral (
+        select public.get_list_details(w.data, s.list_id) as details
+    ) list on true
+    where s.token = share_token
+        and (s.list_id = '' or list.details is not null);
 $$;
 
 revoke all on function public.get_shared_wishlist(text) from public;

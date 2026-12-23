@@ -4,7 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
+    <!-- Only our own script may run, and data may only go to our own database -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data: blob:; connect-src 'self' https://euyvkdefqpusppdytywc.supabase.co; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta name="description" content="Save things you want from any shop, plan your budget and share your list with friends.">
+    <meta name="theme-color" content="#0A0A0A">
+
     <title>My Wishlist</title>
+
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icon-192.png" type="image/png">
+    <link rel="apple-touch-icon" href="icon-192.png">
 
     <link rel="stylesheet" href="style.css">
 </head>
@@ -190,6 +200,17 @@
                     </div>
                 </div>
 
+                <details class="quick-add">
+                    <summary>Add from any shop in one click</summary>
+                    <div class="quick-add-body">
+                        <p><strong>On a computer:</strong> drag this button to your bookmarks bar. Then open any product page and click it. The name, price and photo fill in here.</p>
+                        <a class="secondary-button quick-add-button" id="bookmarklet" href="#product-form">Save to My Wishlist</a>
+                        <p><strong>On an Android phone:</strong> install this site as an app, then tap Share in any shopping app and choose My Wishlist.</p>
+                        <button class="secondary-button" id="install-app" type="button" hidden>Install app</button>
+                        <p class="muted-copy">Pasting a product link below also fills in the name for many shops.</p>
+                    </div>
+                </details>
+
                 <form id="product-form" class="form-grid" novalidate>
                     <div class="form-field">
                         <label for="product-name">Product name</label>
@@ -249,6 +270,25 @@
                         </select>
                     </div>
 
+                    <div class="form-field form-field-wide photo-field">
+                        <label for="product-photo">Photo <span class="optional-label">Optional</span></label>
+                        <div class="photo-row">
+                            <div class="photo-preview" id="product-photo-preview"></div>
+                            <div class="photo-inputs">
+                                <input type="url" id="product-photo" placeholder="Photo link, starting with https://">
+                                <div class="photo-buttons">
+                                    <button class="secondary-button" id="product-photo-choose" type="button">Choose from device</button>
+                                    <button class="text-button" id="product-photo-remove" type="button" hidden>Remove photo</button>
+                                    <input type="file" id="product-photo-file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a photo" hidden>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-field form-field-wide">
+                        <label for="product-list">List</label>
+                        <select id="product-list"></select>
+                    </div>
+
                     <div class="form-field form-field-wide">
                         <label for="product-notes">Notes <span class="optional-label">Optional</span></label>
                         <textarea id="product-notes" rows="3" placeholder="What do you like about it?"></textarea>
@@ -268,6 +308,11 @@
                 <button class="primary-button share-wishlist-button" id="share-wishlist" type="button" aria-haspopup="dialog">Share with QR code</button>
                 <p id="gift-count" class="gift-count" role="status" hidden></p>
             </div>
+
+            <section class="list-section" aria-label="Your lists">
+                <div id="list-bar" class="list-bar" role="group" aria-label="Choose a list"></div>
+                <div id="list-panel" class="list-panel" hidden></div>
+            </section>
 
             <section class="wishlist-toolbar" aria-label="Find and organize wishlist items">
                 <div class="form-field search-field">
@@ -368,6 +413,7 @@
                 <p class="eyebrow">SHARED WITH YOU</p>
                 <h1 id="shared-title">Wishlist</h1>
                 <p id="shared-description" class="page-description"></p>
+                <p id="shared-countdown" class="list-countdown" hidden></p>
             </div>
 
             <p id="shared-gift-note" class="shared-gift-note" hidden></p>
@@ -474,6 +520,25 @@
                         <option value="30">Start 30 days</option>
                     </select>
                 </div>
+                <div class="form-field form-field-wide photo-field">
+                    <label for="edit-photo">Photo <span class="optional-label">Optional</span></label>
+                    <div class="photo-row">
+                        <div class="photo-preview" id="edit-photo-preview"></div>
+                        <div class="photo-inputs">
+                            <input type="url" id="edit-photo" placeholder="Photo link, starting with https://">
+                            <div class="photo-buttons">
+                                <button class="secondary-button" id="edit-photo-choose" type="button">Choose from device</button>
+                                <button class="text-button" id="edit-photo-remove" type="button" hidden>Remove photo</button>
+                                <input type="file" id="edit-photo-file" accept="image/jpeg,image/png,image/webp" aria-label="Choose a photo" hidden>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-field form-field-wide">
+                    <label for="edit-list">List</label>
+                    <select id="edit-list"></select>
+                </div>
+
                 <div class="form-field form-field-wide">
                     <label for="edit-notes">Notes <span class="optional-label">Optional</span></label>
                     <textarea id="edit-notes" rows="3" placeholder="What do you like about it?"></textarea>
@@ -565,6 +630,37 @@
         </div>
     </dialog>
 
+    <!-- Create or edit a list -->
+    <dialog class="edit-modal account-modal" id="list-modal" aria-labelledby="list-modal-title">
+        <div class="edit-modal-inner">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">YOUR LISTS</p>
+                    <h2 id="list-modal-title">New list</h2>
+                </div>
+                <button class="secondary-button" id="list-modal-close" type="button" aria-label="Close list window">Close</button>
+            </div>
+
+            <form id="list-form" class="account-form" novalidate>
+                <div class="form-field">
+                    <label for="list-name">List name</label>
+                    <input type="text" id="list-name" maxlength="40" placeholder="Example: My birthday">
+                </div>
+                <div class="form-field">
+                    <label for="list-occasion">Occasion</label>
+                    <select id="list-occasion"></select>
+                </div>
+                <div class="form-field">
+                    <label for="list-date">Date <span class="optional-label">Optional</span></label>
+                    <input type="date" id="list-date">
+                </div>
+                <p id="list-message" class="form-message" role="alert"></p>
+                <button class="primary-button" id="list-submit" type="submit">Create list</button>
+            </form>
+            <button class="text-button list-delete" id="list-delete" type="button" hidden>Delete this list</button>
+        </div>
+    </dialog>
+
     <!-- Book a gift from a shared wishlist -->
     <dialog class="edit-modal account-modal" id="gift-modal" aria-labelledby="gift-modal-title">
         <div class="edit-modal-inner">
@@ -582,6 +678,16 @@
                 <div class="form-field">
                     <label for="gift-name">Your name</label>
                     <input type="text" id="gift-name" maxlength="40" autocomplete="name" placeholder="Example: Aman">
+                </div>
+                <fieldset class="gift-choice" id="gift-choice">
+                    <legend>What would you like to give?</legend>
+                    <label id="gift-whole-label"><input type="radio" name="gift-kind" id="gift-whole" value="whole" checked> The whole gift</label>
+                    <label><input type="radio" name="gift-kind" id="gift-part" value="part"> A part, shared with friends</label>
+                </fieldset>
+                <div class="form-field" id="gift-amount-field" hidden>
+                    <label for="gift-amount">Your part in ₹</label>
+                    <input type="number" id="gift-amount" min="1" step="1" inputmode="numeric">
+                    <p id="gift-amount-hint" class="muted-copy"></p>
                 </div>
                 <p id="gift-message" class="form-message" role="alert"></p>
                 <button class="primary-button" id="gift-submit" type="submit">Book this gift</button>
