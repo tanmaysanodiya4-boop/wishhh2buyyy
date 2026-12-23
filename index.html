@@ -265,6 +265,7 @@
                 <p class="eyebrow">YOUR SAVED PICKS</p>
                 <h1 id="wishlist-title">Wishlist</h1>
                 <p class="page-description">Products you are considering, gathered in one place.</p>
+                <button class="primary-button share-wishlist-button" id="share-wishlist" type="button" aria-haspopup="dialog">Share with QR code</button>
             </div>
 
             <section class="wishlist-toolbar" aria-label="Find and organize wishlist items">
@@ -358,6 +359,22 @@
             </div>
 
             <div id="map-page-wrap" class="wishlist-map-wrap"></div>
+        </section>
+
+        <!-- What people see after scanning a shared QR code -->
+        <section class="page-view" id="shared-view" aria-labelledby="shared-title" hidden>
+            <div class="page-heading" aria-live="polite">
+                <p class="eyebrow">SHARED WITH YOU</p>
+                <h1 id="shared-title">Wishlist</h1>
+                <p id="shared-description" class="page-description"></p>
+            </div>
+
+            <div id="shared-items" class="shared-items"></div>
+
+            <div class="shared-footer">
+                <p>Have things you want too?</p>
+                <button class="primary-button" id="shared-own" type="button">Open my own wishlist</button>
+            </div>
         </section>
     </main>
 
@@ -501,6 +518,47 @@
                     <button class="secondary-button" id="account-sync" type="button">Sync now</button>
                     <button class="secondary-button" id="account-logout" type="button">Log out</button>
                 </div>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- Share wishlist with a QR code -->
+    <dialog class="edit-modal account-modal" id="share-modal" aria-labelledby="share-modal-title">
+        <div class="edit-modal-inner">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">SHARE</p>
+                    <h2 id="share-modal-title">Share your wishlist</h2>
+                </div>
+                <button class="secondary-button" id="share-modal-close" type="button" aria-label="Close share window">Close</button>
+            </div>
+            <p id="share-intro" class="account-intro"></p>
+            <button class="primary-button" id="share-login" type="button" hidden>Log in to share</button>
+
+            <form id="share-form" class="account-form">
+                <div class="form-field">
+                    <label for="share-name">Your name on the list (optional)</label>
+                    <input type="text" id="share-name" maxlength="40" autocomplete="given-name" placeholder="Example: Riya">
+                </div>
+                <button class="primary-button" id="share-submit" type="submit">Create my QR code</button>
+                <p id="share-message" class="form-message" role="status"></p>
+            </form>
+
+            <div id="share-result" class="share-result" hidden>
+                <div class="share-poster-wrap">
+                    <canvas id="share-poster" width="720" height="920" role="img"></canvas>
+                </div>
+                <div class="form-field">
+                    <label for="share-link">Link</label>
+                    <input type="text" id="share-link" readonly>
+                </div>
+                <div class="share-actions">
+                    <button class="secondary-button" id="share-copy" type="button">Copy link</button>
+                    <button class="secondary-button" id="share-send" type="button">Send</button>
+                    <button class="secondary-button" id="share-download" type="button">Download QR</button>
+                    <a class="secondary-button" id="share-preview" href="#" target="_blank" rel="noopener">See how it looks</a>
+                </div>
+                <button class="text-button" id="share-stop" type="button">Stop sharing</button>
             </div>
         </div>
     </dialog>

@@ -7,6 +7,9 @@
 const SUPABASE_URL = "https://euyvkdefqpusppdytywc.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_UnSapNa39cVnWIdwLXO32A_oDYQ0AcV";
 
+// The live address of this site. QR codes and share links always open here.
+const PUBLIC_SITE_URL = "https://wishh2buyyy.vercel.app/";
+
 const WORK_DAYS_PER_MONTH = 22;
 const WORK_HOURS_PER_DAY = 8;
 const WORK_HOURS_PER_MONTH = WORK_DAYS_PER_MONTH * WORK_HOURS_PER_DAY;
@@ -5454,6 +5457,11 @@ brandLink.addEventListener(
 
         event.preventDefault();
 
+        if (sharedToken !== "") {
+            openOwnWishlist();
+            return;
+        }
+
         navigateTo("dashboard", function () {
             showView("dashboard");
         });
@@ -7710,6 +7718,7 @@ function getAccountErrorText(error) {
         over_request_rate_limit: "Too many attempts. Wait a few minutes and try again.",
         signup_disabled: "New accounts are turned off right now.",
         PGRST205: "The database is not set up yet.",
+        PGRST202: "The database is not set up yet.",
         "42P01": "The database is not set up yet.",
         "42501": "The database permissions are not set up yet.",
         session_missing: "Your login ended. Log in again."
@@ -8451,7 +8460,7 @@ window.addEventListener("online", syncWhenBack);
 
 // Logging in or out in one tab updates the others
 window.addEventListener("storage", function (event) {
-    if (event.key !== sessionStorageKey || !isAccountConfigured()) {
+    if (event.key !== sessionStorageKey || !isAccountConfigured() || sharedToken !== "") {
         return;
     }
     const stored = readStoredSession();
@@ -8460,6 +8469,656 @@ window.addEventListener("storage", function (event) {
         location.reload();
     } else if (stored) {
         session = stored;
+    }
+});
+
+// ------------------------------------------
+// 27e. QR CODE
+// ------------------------------------------
+
+// Small QR encoder: byte mode, error correction level M, versions 1 to 6
+// (up to 106 characters, enough for a share link).
+const qrVersions = [
+    { total: 26, ecc: 10, blocks: 1 },
+    { total: 44, ecc: 16, blocks: 1 },
+    { total: 70, ecc: 26, blocks: 1 },
+    { total: 100, ecc: 18, blocks: 2 },
+    { total: 134, ecc: 24, blocks: 2 },
+    { total: 172, ecc: 16, blocks: 4 }
+];
+
+const qrMasks = [
+    function (x, y) { return (x + y) % 2 === 0; },
+    function (x, y) { return y % 2 === 0; },
+    function (x) { return x % 3 === 0; },
+    function (x, y) { return (x + y) % 3 === 0; },
+    function (x, y) { return (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0; },
+    function (x, y) { return (x * y) % 2 + (x * y) % 3 === 0; },
+    function (x, y) { return ((x * y) % 2 + (x * y) % 3) % 2 === 0; },
+    function (x, y) { return ((x + y) % 2 + (x * y) % 3) % 2 === 0; }
+];
+
+function multiplyQrField(a, b) {
+    let result = 0;
+    for (let bit = 7; bit >= 0; bit -= 1) {
+        result = (result << 1) ^ ((result >>> 7) * 0x11D);
+        result ^= ((b >>> bit) & 1) * a;
+    }
+    return result;
+}
+
+function getQrErrorCodewords(data, count) {
+    const divisor = new Array(count).fill(0);
+    divisor[count - 1] = 1;
+    let root = 1;
+    for (let i = 0; i < count; i += 1) {
+        for (let j = 0; j < count; j += 1) {
+            divisor[j] = multiplyQrField(divisor[j], root) ^ (divisor[j + 1] || 0);
+        }
+        root = multiplyQrField(root, 2);
+    }
+
+    const remainder = new Array(count).fill(0);
+    for (const value of data) {
+        const factor = value ^ remainder.shift();
+        remainder.push(0);
+        for (let i = 0; i < count; i += 1) {
+            remainder[i] ^= multiplyQrField(divisor[i], factor);
+        }
+    }
+    return remainder;
+}
+
+function getQrCodewords(bytes, version) {
+    const dataLength = version.total - version.ecc * version.blocks;
+    const bits = [];
+    const addBits = function (value, length) {
+        for (let i = length - 1; i >= 0; i -= 1) {
+            bits.push((value >>> i) & 1);
+        }
+    };
+
+    addBits(4, 4);
+    addBits(bytes.length, 8);
+    for (const byte of bytes) {
+        addBits(byte, 8);
+    }
+    addBits(0, Math.min(4, dataLength * 8 - bits.length));
+    addBits(0, (8 - bits.length % 8) % 8);
+    for (let pad = 0xEC; bits.length < dataLength * 8; pad ^= 0xEC ^ 0x11) {
+        addBits(pad, 8);
+    }
+
+    const data = [];
+    for (let i = 0; i < bits.length; i += 8) {
+        data.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+    }
+
+    const blockLength = dataLength / version.blocks;
+    const blocks = [];
+    for (let i = 0; i < version.blocks; i += 1) {
+        const block = data.slice(i * blockLength, (i + 1) * blockLength);
+        blocks.push({ data: block, ecc: getQrErrorCodewords(block, version.ecc) });
+    }
+
+    const result = [];
+    for (let i = 0; i < blockLength; i += 1) {
+        for (const block of blocks) {
+            result.push(block.data[i]);
+        }
+    }
+    for (let i = 0; i < version.ecc; i += 1) {
+        for (const block of blocks) {
+            result.push(block.ecc[i]);
+        }
+    }
+    return result;
+}
+
+// Lower is easier for a camera to read.
+function getQrPenalty(modules) {
+    const size = modules.length;
+    let penalty = 0;
+    let dark = 0;
+
+    for (let line = 0; line < size; line += 1) {
+        const row = modules[line].map(Number).join("");
+        const column = modules.map(function (cells) { return Number(cells[line]); }).join("");
+        for (const text of [row, column]) {
+            for (const run of text.match(/0{5,}|1{5,}/g) || []) {
+                penalty += run.length - 2;
+            }
+            penalty += 40 * (text.match(/(?=10111010000|00001011101)/g) || []).length;
+        }
+        dark += row.replaceAll("0", "").length;
+    }
+
+    for (let y = 0; y < size - 1; y += 1) {
+        for (let x = 0; x < size - 1; x += 1) {
+            const color = modules[y][x];
+            if (
+                color === modules[y][x + 1] &&
+                color === modules[y + 1][x] &&
+                color === modules[y + 1][x + 1]
+            ) {
+                penalty += 3;
+            }
+        }
+    }
+
+    return penalty + 10 * Math.floor(Math.abs(dark / (size * size) * 100 - 50) / 5);
+}
+
+// Returns rows of true (dark) and false (light) squares.
+function createQrMatrix(text) {
+    const bytes = Array.from(new TextEncoder().encode(text));
+    const versionIndex = qrVersions.findIndex(function (version) {
+        return bytes.length + 2 <= version.total - version.ecc * version.blocks;
+    });
+    if (versionIndex === -1) {
+        throw new Error("This link is too long for a QR code.");
+    }
+
+    const size = 21 + versionIndex * 4;
+    const modules = Array.from({ length: size }, function () { return new Array(size).fill(false); });
+    const reserved = Array.from({ length: size }, function () { return new Array(size).fill(false); });
+    const setFixed = function (x, y, isDark) {
+        if (x >= 0 && y >= 0 && x < size && y < size) {
+            modules[y][x] = isDark;
+            reserved[y][x] = true;
+        }
+    };
+
+    for (let i = 0; i < size; i += 1) {
+        setFixed(6, i, i % 2 === 0);
+        setFixed(i, 6, i % 2 === 0);
+    }
+    for (const [centerX, centerY] of [[3, 3], [size - 4, 3], [3, size - 4]]) {
+        for (let dy = -4; dy <= 4; dy += 1) {
+            for (let dx = -4; dx <= 4; dx += 1) {
+                const distance = Math.max(Math.abs(dx), Math.abs(dy));
+                setFixed(centerX + dx, centerY + dy, distance !== 2 && distance !== 4);
+            }
+        }
+    }
+    if (versionIndex > 0) {
+        for (let dy = -2; dy <= 2; dy += 1) {
+            for (let dx = -2; dx <= 2; dx += 1) {
+                setFixed(size - 7 + dx, size - 7 + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+            }
+        }
+    }
+
+    const drawFormat = function (mask) {
+        let remainder = mask;
+        for (let i = 0; i < 10; i += 1) {
+            remainder = (remainder << 1) ^ ((remainder >>> 9) * 0x537);
+        }
+        const format = ((mask << 10) | remainder) ^ 0x5412;
+        for (let i = 0; i < 15; i += 1) {
+            const isDark = ((format >>> i) & 1) === 1;
+            if (i < 8) {
+                setFixed(8, i < 6 ? i : i + 1, isDark);
+                setFixed(size - 1 - i, 8, isDark);
+            } else {
+                setFixed(i === 8 ? 7 : 14 - i, 8, isDark);
+                setFixed(8, size - 15 + i, isDark);
+            }
+        }
+        setFixed(8, size - 8, true);
+    };
+    drawFormat(0);
+
+    const codewords = getQrCodewords(bytes, qrVersions[versionIndex]);
+    let bitIndex = 0;
+    for (let right = size - 1; right >= 1; right -= 2) {
+        if (right === 6) {
+            right = 5;
+        }
+        for (let step = 0; step < size; step += 1) {
+            const isUpward = ((right + 1) & 2) === 0;
+            const y = isUpward ? size - 1 - step : step;
+            for (const x of [right, right - 1]) {
+                if (!reserved[y][x] && bitIndex < codewords.length * 8) {
+                    modules[y][x] = ((codewords[bitIndex >>> 3] >>> (7 - (bitIndex & 7))) & 1) === 1;
+                    bitIndex += 1;
+                }
+            }
+        }
+    }
+
+    const applyMask = function (mask) {
+        for (let y = 0; y < size; y += 1) {
+            for (let x = 0; x < size; x += 1) {
+                if (!reserved[y][x] && qrMasks[mask](x, y)) {
+                    modules[y][x] = !modules[y][x];
+                }
+            }
+        }
+    };
+
+    let bestMask = 0;
+    let lowestPenalty = Infinity;
+    for (let mask = 0; mask < qrMasks.length; mask += 1) {
+        applyMask(mask);
+        drawFormat(mask);
+        const penalty = getQrPenalty(modules);
+        if (penalty < lowestPenalty) {
+            lowestPenalty = penalty;
+            bestMask = mask;
+        }
+        applyMask(mask);
+    }
+    applyMask(bestMask);
+    drawFormat(bestMask);
+    return modules;
+}
+
+// ------------------------------------------
+// 27f. SHARE WISHLIST
+// ------------------------------------------
+
+const shareButton = document.querySelector("#share-wishlist");
+const shareModal = document.querySelector("#share-modal");
+const shareModalClose = document.querySelector("#share-modal-close");
+const shareIntro = document.querySelector("#share-intro");
+const shareLoginButton = document.querySelector("#share-login");
+const shareForm = document.querySelector("#share-form");
+const shareNameInput = document.querySelector("#share-name");
+const shareSubmit = document.querySelector("#share-submit");
+const shareMessage = document.querySelector("#share-message");
+const shareResult = document.querySelector("#share-result");
+const sharePoster = document.querySelector("#share-poster");
+const shareLinkInput = document.querySelector("#share-link");
+const shareCopyButton = document.querySelector("#share-copy");
+const shareSendButton = document.querySelector("#share-send");
+const shareDownloadButton = document.querySelector("#share-download");
+const sharePreviewLink = document.querySelector("#share-preview");
+const shareStopButton = document.querySelector("#share-stop");
+
+const MAX_SHARE_NAME_LENGTH = 40;
+
+// The saved share row ({ token, name }), or null when sharing is off
+let activeShare = null;
+let isShareBusy = false;
+
+function getShareTitle(name) {
+    return name ? `${name}'s wishlist` : "My wishlist";
+}
+
+function getShareLink(token) {
+    return `${PUBLIC_SITE_URL}#share=${token}`;
+}
+
+function getSharePath() {
+    return `/rest/v1/wishlist_shares?select=token,name&user_id=eq.${encodeURIComponent(session.userId)}`;
+}
+
+function setShareMessage(text, isSuccess = false) {
+    shareMessage.textContent = text;
+    shareMessage.classList.toggle("is-success", isSuccess);
+}
+
+function setShareBusy(isBusy) {
+    isShareBusy = isBusy;
+    shareSubmit.disabled = isBusy;
+    shareStopButton.disabled = isBusy;
+}
+
+// Draws the title and QR code as one picture, for the screen and the download.
+function drawSharePoster(share) {
+    const styles = getComputedStyle(document.documentElement);
+    const ink = styles.getPropertyValue("--qr-ink").trim();
+    const paper = styles.getPropertyValue("--qr-paper").trim();
+    const font = getComputedStyle(document.body).fontFamily;
+    const context = sharePoster.getContext("2d");
+    const width = sharePoster.width;
+    const title = getShareTitle(share.name);
+
+    context.fillStyle = paper;
+    context.fillRect(0, 0, width, sharePoster.height);
+    context.fillStyle = ink;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+
+    let fontSize = 52;
+    do {
+        context.font = `700 ${fontSize}px ${font}`;
+        fontSize -= 2;
+    } while (context.measureText(title).width > width - 80 && fontSize > 20);
+    context.fillText(title, width / 2, 76);
+
+    // Whole pixels per square and a wide empty border keep it easy to scan
+    const modules = createQrMatrix(getShareLink(share.token));
+    const scale = Math.floor((width - 40) / (modules.length + 8));
+    const left = Math.floor((width - modules.length * scale) / 2);
+    const top = 160;
+    modules.forEach(function (row, y) {
+        row.forEach(function (isDark, x) {
+            if (isDark) {
+                context.fillRect(left + x * scale, top + y * scale, scale, scale);
+            }
+        });
+    });
+
+    context.font = `500 28px ${font}`;
+    context.fillText("Scan to see my wishlist", width / 2, sharePoster.height - 56);
+}
+
+function renderShareModal() {
+    const isShared = Boolean(session && activeShare);
+
+    shareIntro.textContent = !session
+        ? "Log in first. Your QR code then always opens your latest wishlist."
+        : "Anyone with your QR code or link can see the name, price, category, priority and shop link of items you still want. Your budget, income, savings, notes and email stay private.";
+    shareLoginButton.hidden = Boolean(session);
+    shareForm.hidden = !session;
+    shareResult.hidden = !isShared;
+    shareSubmit.textContent = isShared ? "Save name" : "Create my QR code";
+
+    if (!isShared) {
+        return;
+    }
+
+    const link = getShareLink(activeShare.token);
+    drawSharePoster(activeShare);
+    sharePoster.setAttribute("aria-label", `QR code for ${getShareTitle(activeShare.name)}`);
+    shareLinkInput.value = link;
+    sharePreviewLink.href = link;
+    shareSendButton.hidden = typeof navigator.share !== "function";
+}
+
+async function openShareModal() {
+    activeShare = null;
+    shareNameInput.value = "";
+    setShareMessage("");
+    renderShareModal();
+    shareModal.showModal();
+    if (!session) {
+        return;
+    }
+
+    setShareBusy(true);
+    setShareMessage("Loading...", true);
+    try {
+        const rows = await userRequest(getSharePath());
+        activeShare = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+        shareNameInput.value = activeShare ? activeShare.name : "";
+        setShareMessage("");
+    } catch (error) {
+        setShareMessage(getAccountErrorText(error));
+    } finally {
+        setShareBusy(false);
+        renderShareModal();
+    }
+}
+
+async function saveShare(name) {
+    if (!activeShare) {
+        // The link shows the online copy, so send the latest changes first
+        await syncNow();
+        try {
+            const rows = await userRequest("/rest/v1/wishlist_shares?select=token,name", {
+                method: "POST",
+                body: { user_id: session.userId, name: name },
+                headers: { Prefer: "return=representation" }
+            });
+            return rows[0];
+        } catch (error) {
+            // Already created on another device: update that one instead
+            if (error.status !== 409) {
+                throw error;
+            }
+        }
+    }
+
+    const rows = await userRequest(getSharePath(), {
+        method: "PATCH",
+        body: { name: name },
+        headers: { Prefer: "return=representation" }
+    });
+    if (!Array.isArray(rows) || rows.length === 0) {
+        activeShare = null;
+        return saveShare(name);
+    }
+    return rows[0];
+}
+
+shareButton.addEventListener("click", openShareModal);
+
+shareModalClose.addEventListener("click", function () {
+    shareModal.close();
+});
+
+shareModal.addEventListener("click", function (event) {
+    if (event.target === shareModal) {
+        shareModal.close();
+    }
+});
+
+shareLoginButton.addEventListener("click", function () {
+    shareModal.close();
+    openAccountModal(isAccountConfigured() ? "login" : "setup");
+});
+
+shareForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    if (isShareBusy) {
+        return;
+    }
+
+    const wasShared = activeShare !== null;
+    setShareBusy(true);
+    setShareMessage("");
+    try {
+        activeShare = await saveShare(
+            shareNameInput.value.trim().slice(0, MAX_SHARE_NAME_LENGTH)
+        );
+        renderShareModal();
+        setShareMessage(wasShared ? "Name saved." : "Your QR code is ready.", true);
+        if (!wasShared) {
+            shareResult.scrollIntoView({
+                block: "nearest",
+                behavior: prefersReducedMotion() ? "auto" : "smooth"
+            });
+        }
+    } catch (error) {
+        renderShareModal();
+        setShareMessage(getAccountErrorText(error));
+    } finally {
+        setShareBusy(false);
+    }
+});
+
+shareCopyButton.addEventListener("click", async function () {
+    try {
+        await navigator.clipboard.writeText(shareLinkInput.value);
+        setShareMessage("Link copied.", true);
+    } catch {
+        shareLinkInput.focus();
+        shareLinkInput.select();
+        setShareMessage("Press Ctrl+C to copy the selected link.", true);
+    }
+});
+
+shareSendButton.addEventListener("click", async function () {
+    try {
+        await navigator.share({
+            title: getShareTitle(activeShare.name),
+            url: shareLinkInput.value
+        });
+    } catch (error) {
+        if (error.name !== "AbortError") {
+            setShareMessage("Could not open sharing. Copy the link instead.");
+        }
+    }
+});
+
+shareDownloadButton.addEventListener("click", function () {
+    const link = document.createElement("a");
+    link.href = sharePoster.toDataURL("image/png");
+    link.download = "my-wishlist-qr.png";
+    link.click();
+});
+
+shareStopButton.addEventListener("click", async function () {
+    if (
+        isShareBusy ||
+        !window.confirm("Stop sharing? This QR code and link will stop working for everyone, and cannot be turned on again. You can create a new one.")
+    ) {
+        return;
+    }
+
+    setShareBusy(true);
+    try {
+        await userRequest(getSharePath(), { method: "DELETE" });
+        activeShare = null;
+        renderShareModal();
+        setShareMessage("Sharing is off. The old QR code no longer works.", true);
+    } catch (error) {
+        setShareMessage(getAccountErrorText(error));
+    } finally {
+        setShareBusy(false);
+    }
+});
+
+// ----- The page people see after scanning -----
+
+const sharedTitle = document.querySelector("#shared-title");
+const sharedDescription = document.querySelector("#shared-description");
+const sharedItems = document.querySelector("#shared-items");
+const sharedOwnButton = document.querySelector("#shared-own");
+const sharedToken = readSharedToken();
+
+function readSharedToken() {
+    const token = new URLSearchParams(location.hash.slice(1)).get("share");
+    return token === null ? "" : token.trim();
+}
+
+function openOwnWishlist() {
+    location.assign(location.pathname);
+}
+
+function sanitizeSharedItems(rawItems) {
+    return (Array.isArray(rawItems) ? rawItems : [])
+        .filter(function (item) {
+            return (
+                item &&
+                typeof item.name === "string" &&
+                Number.isFinite(item.price) &&
+                item.price > 0
+            );
+        })
+        .map(function (item) {
+            return {
+                name: item.name,
+                price: item.price,
+                url: getSafeHttpUrl(item.url),
+                category: getValidatedCategory(item.category),
+                priority: Object.hasOwn(priorityRank, item.priority) ? item.priority : "Medium"
+            };
+        })
+        .sort(function (a, b) {
+            return priorityRank[a.priority] - priorityRank[b.priority];
+        });
+}
+
+function createSharedCard(item, index) {
+    const card = document.createElement("article");
+    card.className = "shared-card";
+    card.style.setProperty("--card-index", String(Math.min(index, 12)));
+
+    const name = document.createElement("h2");
+    name.textContent = item.name;
+
+    const category = document.createElement("p");
+    category.className = "muted-copy";
+    category.textContent = getCategoryLabel(item.category);
+
+    const badge = document.createElement("span");
+    badge.className = `priority-badge priority-${item.priority.toLowerCase()}`;
+    badge.textContent = `${item.priority} priority`;
+
+    const price = document.createElement("strong");
+    price.className = "shared-card-price";
+    price.textContent = formatRupees(item.price);
+
+    card.append(createCategoryIcon(item.category), badge, name, category, price);
+
+    if (item.url !== "") {
+        const link = document.createElement("a");
+        link.className = "secondary-button shared-card-link";
+        link.href = item.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "View in shop";
+        link.setAttribute("aria-label", `View ${item.name} in shop`);
+        card.append(link);
+    }
+    return card;
+}
+
+function showSharedNotice(title, text, canRetry) {
+    sharedTitle.textContent = title;
+    sharedDescription.textContent = text;
+    sharedItems.textContent = "";
+
+    if (canRetry) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "secondary-button";
+        retry.textContent = "Try again";
+        retry.addEventListener("click", loadSharedWishlist);
+        sharedItems.append(retry);
+    }
+}
+
+async function loadSharedWishlist() {
+    showSharedNotice("Opening wishlist...", "", false);
+
+    let shared;
+    try {
+        shared = await apiRequest("/rest/v1/rpc/get_shared_wishlist", {
+            method: "POST",
+            body: { share_token: sharedToken }
+        });
+    } catch (error) {
+        showSharedNotice("Could not open this wishlist", getAccountErrorText(error), true);
+        return;
+    }
+
+    if (!shared) {
+        showSharedNotice(
+            "This wishlist is not available",
+            "The owner may have stopped sharing it, or the link is not complete.",
+            false
+        );
+        return;
+    }
+
+    const items = sanitizeSharedItems(shared.items);
+    const title = typeof shared.name === "string" && shared.name !== ""
+        ? getShareTitle(shared.name)
+        : "A shared wishlist";
+    const total = items.reduce(function (sum, item) { return sum + item.price; }, 0);
+
+    document.title = title;
+    showSharedNotice(
+        title,
+        items.length === 0
+            ? "Nothing on this list right now. Check again later."
+            : `${items.length} item${items.length === 1 ? "" : "s"} · ${formatRupees(total)} in total`,
+        false
+    );
+    sharedItems.append(...items.map(createSharedCard));
+}
+
+sharedOwnButton.addEventListener("click", openOwnWishlist);
+
+// Opening another share link in the same tab only changes the part after #
+window.addEventListener("hashchange", function () {
+    if (readSharedToken() !== sharedToken) {
+        location.reload();
     }
 });
 
@@ -8474,7 +9133,7 @@ render();
 renderCalcHistory();
 renderCalcDisplay();
 applyAllFeatures();
-showView("dashboard");
+showView(sharedToken === "" ? "dashboard" : "shared");
 
 // Entrance animations play once on load, not on every tab change.
 document.body.classList.add("is-booting");
@@ -8482,7 +9141,12 @@ setTimeout(function () {
     document.body.classList.remove("is-booting");
 }, 900);
 
-startAccounts();
+if (sharedToken === "") {
+    startAccounts();
+} else {
+    document.body.classList.add("is-shared-page");
+    loadSharedWishlist();
+}
 
 setInterval(updateCoolOffTimers, 30000);
 document.addEventListener("visibilitychange", function () {

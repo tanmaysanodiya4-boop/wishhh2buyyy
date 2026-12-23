@@ -19,6 +19,9 @@
 	--success: #4ade80;
 	--success-soft: rgba(74, 222, 128, 0.13);
 	--success-line: rgba(74, 222, 128, 0.25);
+	/* QR codes stay dark on white in both themes so cameras can read them */
+	--qr-ink: #0A0A0A;
+	--qr-paper: #ffffff;
 	--shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.35);
 	--shadow-hover: 0 14px 32px rgba(0, 0, 0, 0.5);
 	--ease: 180ms ease;
@@ -3366,7 +3369,182 @@ body.compare-active .app-shell {
 	min-height: 44px;
 }
 
+/* ------------------------------------------
+   SHARE WISHLIST
+   ------------------------------------------ */
+
+.share-wishlist-button {
+	margin-top: 18px;
+}
+
+.share-result {
+	display: grid;
+	gap: 16px;
+	margin-top: 16px;
+}
+
+.share-result[hidden],
+.account-form[hidden] {
+	display: none;
+}
+
+.share-poster-wrap {
+	position: relative;
+	overflow: hidden;
+	width: min(100%, 280px);
+	margin: 0 auto;
+	border-radius: 16px;
+	background: var(--qr-paper);
+	box-shadow: 0 0 32px var(--accent-glow);
+	animation: share-poster-in 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.share-poster-wrap canvas {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+/* One scanner sweep when the code appears */
+.share-poster-wrap::after {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto;
+	height: 3px;
+	background: var(--highlight);
+	box-shadow: 0 0 18px 4px var(--highlight-glow);
+	opacity: 0;
+	animation: share-scan 1100ms ease-in-out 300ms 1;
+}
+
+@keyframes share-poster-in {
+	from {
+		opacity: 0;
+		transform: scale(0.9);
+	}
+}
+
+@keyframes share-scan {
+	0% { top: 0; opacity: 0; }
+	15%, 85% { opacity: 1; }
+	100% { top: 100%; opacity: 0; }
+}
+
+.share-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+}
+
+.share-actions .secondary-button,
+.shared-card-link {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 44px;
+	text-align: center;
+	text-decoration: none;
+}
+
+.share-actions [hidden] {
+	display: none;
+}
+
+.share-result .text-button {
+	justify-self: center;
+	min-height: 44px;
+}
+
+.is-shared-page .view-navigation,
+.is-shared-page .map-toggle,
+.is-shared-page .calc-toggle,
+.is-shared-page .calc-panel,
+.is-shared-page .features-toggle {
+	display: none;
+}
+
+.shared-items {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+	gap: 16px;
+}
+
+.shared-items > .secondary-button {
+	justify-self: start;
+}
+
+.shared-card {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-content: start;
+	align-items: center;
+	gap: 8px 12px;
+	padding: 22px;
+	border: 1px solid var(--line);
+	border-radius: 16px;
+	background: var(--surface);
+	box-shadow: var(--shadow-soft);
+	transition: transform var(--ease), border-color var(--ease), box-shadow var(--ease);
+	animation: shared-card-in 480ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--card-index) * 60ms) backwards;
+}
+
+.shared-card:hover {
+	border-color: var(--accent);
+	box-shadow: var(--shadow-hover);
+	transform: translateY(-4px);
+}
+
+@keyframes shared-card-in {
+	from {
+		opacity: 0;
+		transform: translateY(24px);
+	}
+}
+
+.shared-card h2,
+.shared-card .muted-copy,
+.shared-card-price,
+.shared-card-link {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+
+.shared-card h2 {
+	margin-top: 8px;
+	font-size: 18px;
+	overflow-wrap: anywhere;
+}
+
+.shared-card-price {
+	font-size: 24px;
+	font-variant-numeric: tabular-nums;
+}
+
+.shared-footer {
+	display: grid;
+	justify-items: center;
+	gap: 12px;
+	margin-top: 48px;
+	padding-top: 32px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+}
+
+.shared-footer p {
+	margin: 0;
+}
+
+.shared-footer .primary-button {
+	justify-self: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
+	.shared-card,
+	.share-poster-wrap,
+	.share-poster-wrap::after {
+		animation: none;
+	}
+
 	*,
 	*::before,
 	*::after {
